@@ -240,18 +240,40 @@ func parseOpenCodePaths(out string) map[string]string {
 }
 
 func sameOpenCodePath(a, b string) bool {
-	a = filepath.Clean(a)
-	b = filepath.Clean(b)
+	a = normalizeOpenCodePath(a)
+	b = normalizeOpenCodePath(b)
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
 }
 
+// normalizeOpenCodePath turns a path into a comparable absolute form.
+// macOS reports temp dirs as /var/folders/..., which is a symlink to
+// /private/var/folders/.... OpenCode and os.Getwd often return the resolved
+// path, so comparison has to follow those links. If a path cannot be
+// resolved, Abs and Clean still give a stable fallback.
+func normalizeOpenCodePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	} else {
+		abs = filepath.Clean(abs)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return abs
+	}
+	return resolved
+}
+
 func pathInside(root, path string) bool {
-	absRoot, err1 := filepath.Abs(root)
-	absPath, err2 := filepath.Abs(path)
-	if err1 != nil || err2 != nil {
+	absRoot := normalizeOpenCodePath(root)
+	absPath := normalizeOpenCodePath(path)
+	if absRoot == "" || absPath == "" {
 		return false
 	}
 	rel, err := filepath.Rel(absRoot, absPath)
@@ -327,10 +349,6 @@ func discoverOpenCodeSkill(bin string, ws *isolatedWorkspace, env []string, pass
 }
 
 func matchOpenCodeSkill(skills []opencodeSkill, folder, stagedFile string) *opencodeSkill {
-	want, err := filepath.Abs(stagedFile)
-	if err != nil {
-		want = stagedFile
-	}
 	for i := range skills {
 		skill := skills[i]
 		if skill.ID != folder && skill.Name != folder {
@@ -339,11 +357,7 @@ func matchOpenCodeSkill(skills []opencodeSkill, folder, stagedFile string) *open
 		if skill.Path == "" || strings.HasPrefix(skill.Path, "skill://") {
 			continue
 		}
-		got, err := filepath.Abs(skill.Path)
-		if err != nil {
-			got = skill.Path
-		}
-		if sameOpenCodePath(got, want) {
+		if sameOpenCodePath(skill.Path, stagedFile) {
 			return &skills[i]
 		}
 	}

@@ -242,6 +242,9 @@ func findFakeOpenCodeSkills() []fakeOpenCodeSkill {
 		if !strings.HasPrefix(strings.TrimPrefix(text, "\uFEFF"), "---") {
 			continue
 		}
+		if resolved, err := filepath.EvalSymlinks(file); err == nil {
+			file = resolved
+		}
 		out = append(out, fakeOpenCodeSkill{
 			name:        entry.Name(),
 			file:        file,

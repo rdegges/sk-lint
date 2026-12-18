@@ -274,3 +274,30 @@ func TestMatchOpenCodeSkillIgnoresBuiltin(t *testing.T) {
 		t.Fatal("built-in skill should not count as the staged skill")
 	}
 }
+
+func TestMatchOpenCodeSkillResolvesSymlinks(t *testing.T) {
+	realRoot := t.TempDir()
+	skillFile := filepath.Join(realRoot, ".opencode", "skills", "sym-skill", lint.SkillFileName)
+	writeFile(t, skillFile, basicMD("sym-skill", "Matched through a symlink."))
+
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skip("symlinks are unavailable: " + err.Error())
+	}
+	staged := filepath.Join(alias, ".opencode", "skills", "sym-skill", lint.SkillFileName)
+	resolved, err := filepath.EvalSymlinks(skillFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skills := []opencodeSkill{{
+		ID:   "sym-skill",
+		Name: "sym-skill",
+		Path: resolved,
+	}}
+	if matchOpenCodeSkill(skills, "sym-skill", staged) == nil {
+		t.Fatalf("staged %s should match resolved path %s", staged, resolved)
+	}
+	if !pathInside(alias, resolved) {
+		t.Fatalf("resolved path %s should stay inside symlink workspace %s", resolved, alias)
+	}
+}
