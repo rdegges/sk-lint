@@ -31,6 +31,27 @@ func TestCodexHarnessRegistered(t *testing.T) {
 	}
 }
 
+func TestCodexPromptListsSkillWindowsJSON(t *testing.T) {
+	staged := codexStage{
+		skillDir:  `C:\Users\RUNNER~1\AppData\Local\Temp\sk-lint-codex-abc\work\.agents\skills\good-skill`,
+		skillFile: `C:\Users\RUNNER~1\AppData\Local\Temp\sk-lint-codex-abc\work\.agents\skills\good-skill\SKILL.md`,
+		folder:    "good-skill",
+	}
+	// Fake and real Codex both emit prompt-input as JSON, which escapes
+	// Windows path separators. The matcher has to decode that JSON.
+	raw := "[{\"type\":\"input_text\",\"text\":\"<skills_instructions>\\n- good-skill: (file: C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\sk-lint-codex-abc\\\\work\\\\.agents\\\\skills\\\\good-skill\\\\SKILL.md)\\n</skills_instructions>\"}]"
+	if !codexPromptListsSkill(raw, staged) {
+		t.Fatalf("decoded Windows JSON path was not recognized: %s", raw)
+	}
+	abbreviated := "[{\"type\":\"input_text\",\"text\":\"### Skill roots\\n- `r1` = `C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\sk-lint-codex-abc\\\\work\\\\.agents\\\\skills`\\n### Available skills\\n- good-skill: (file: r1/good-skill/SKILL.md)\\n\"}]"
+	if !codexPromptListsSkill(abbreviated, staged) {
+		t.Fatalf("abbreviated Windows skill root was not recognized: %s", abbreviated)
+	}
+	if codexPromptListsSkill(`[{"type":"input_text","text":"- other-skill: (file: r1/other-skill/SKILL.md)"}]`, staged) {
+		t.Fatal("unrelated skill should not match")
+	}
+}
+
 func TestVerifyMissingCodex(t *testing.T) {
 	t.Setenv("SK_LINT_CODEX", filepath.Join(t.TempDir(), "missing-codex"))
 	t.Setenv("SK_LINT_FAKE_CODEX", "")

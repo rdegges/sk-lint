@@ -484,27 +484,50 @@ func promptCodexSkills(bin string, ws *isolatedWorkspace, env []string, staged c
 }
 
 func codexPromptListsSkill(out string, staged codexStage) bool {
-	if strings.Contains(out, staged.skillFile) {
+	text := slashPathText(codexPromptText(out))
+	slashFile := slashPathText(staged.skillFile)
+	if slashFile != "" && strings.Contains(text, slashFile) {
 		return true
 	}
-	slashOut := filepath.ToSlash(out)
-	slashFile := filepath.ToSlash(staged.skillFile)
-	if strings.Contains(slashOut, slashFile) {
-		return true
-	}
-	if strings.Contains(slashOut, "/.agents/skills/"+staged.folder+"/SKILL.md") {
-		return true
-	}
-	if strings.Contains(out, `\.agents\skills\`+staged.folder+`\SKILL.md`) {
+	if strings.Contains(text, "/.agents/skills/"+staged.folder+"/SKILL.md") {
 		return true
 	}
 	// Codex 0.176+ prompt-input abbreviates skill roots:
 	//   `r1` = `/tmp/.../work/.agents/skills`
 	//   - real-good: (file: r1/real-good/SKILL.md)
-	if strings.Contains(slashOut, "/.agents/skills") && strings.Contains(slashOut, "/"+staged.folder+"/SKILL.md") {
+	// Windows JSON escapes backslashes, so matching has to happen on the
+	// decoded prompt text with separators normalized to '/'.
+	if strings.Contains(text, "/.agents/skills") && strings.Contains(text, "/"+staged.folder+"/SKILL.md") {
 		return true
 	}
-	return strings.Contains(out, "- "+staged.folder+":") && strings.Contains(slashOut, staged.folder+"/SKILL.md")
+	return strings.Contains(text, "- "+staged.folder+":") && strings.Contains(text, staged.folder+"/SKILL.md")
+}
+
+func codexPromptText(out string) string {
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return ""
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(out), &items); err == nil {
+		var b strings.Builder
+		for _, item := range items {
+			if text, ok := item["text"].(string); ok {
+				b.WriteString(text)
+				b.WriteByte('\n')
+			}
+		}
+		if b.Len() > 0 {
+			return b.String()
+		}
+	}
+	return out
+}
+
+func slashPathText(s string) string {
+	s = strings.ReplaceAll(s, `\\`, `/`)
+	s = strings.ReplaceAll(s, `\`, `/`)
+	return s
 }
 
 func liveCodexSession(bin string, ws *isolatedWorkspace, env []string, folder string) []lint.Diagnostic {
