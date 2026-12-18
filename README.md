@@ -38,7 +38,7 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 ```
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
-harness this build knows about. Today that list is just `claude`.
+harness this build knows about. Today that list is `claude` and `pi`.
 
 A clean run prints the lint `ok` line and one `ok` line per harness, including
 the harness CLI version when it reports one. Lint problems, harness failures,
@@ -73,11 +73,48 @@ that extra check.
 ./sk-lint verify --harness claude --live path/to/skill
 ```
 
+### Pi (`pi`)
+
+Install [Pi](https://github.com/earendil-works/pi) so `pi` is on your `PATH`
+(`npm install -g @earendil-works/pi-coding-agent`). Older installs from
+`@mariozechner/pi-coding-agent` also work. If the binary lives somewhere else,
+set `SK_LINT_PI` to that path.
+
+Default Pi verification does not need a login, an API key, or a paid model
+call. `sk-lint` copies the skill into a temporary workspace, points `HOME`,
+`USERPROFILE`, and `PI_CODING_AGENT_DIR` at that workspace, and then runs the
+real `pi` CLI:
+
+1. `pi --version`
+2. Stage the skill where Pi discovers user and project skills:
+   `<agent-dir>/skills/<name>/`, `~/.agents/skills/<name>/`,
+   `.pi/skills/<name>/`, and `.agents/skills/<name>/`
+3. `pi --mode rpc` and `get_commands`, which lists loaded skills without
+   starting a model session
+4. The same RPC check with `--no-skills --skill <staged skill>`
+
+Pi skips a skill with missing or unreadable frontmatter, or with no
+description. Those cases fail verification. The temporary workspace is deleted
+when the run finishes. Your real `~/.pi` directory is left alone.
+
+`--live` is optional. It starts a short `pi --print` session and checks that
+the model can see the skill. That path needs a provider API key in the
+environment, because isolation hides saved Pi logins in your real home
+directory, and it can incur usage. Leave it off unless you want that extra
+check.
+
+```
+./sk-lint verify --harness pi path/to/skill
+./sk-lint verify --harness pi --live path/to/skill
+./sk-lint verify --harness all path/to/skill
+```
+
 You can also run it without building a binary:
 
 ```
 go run . lint path/to/skill
 go run . verify --harness claude path/to/skill
+go run . verify --harness pi path/to/skill
 ```
 
 Print the build version:
