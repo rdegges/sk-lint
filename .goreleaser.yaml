@@ -36,8 +36,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
-      # LICENSE* matches LICENSE, LICENSE.md, and LICENSE.txt when one exists.
-      - LICENSE*
+      - LICENSE
 
 checksum:
   name_template: checksums.txt
@@ -50,6 +49,7 @@ nfpms:
     homepage: https://github.com/rdegges/sk-lint
     maintainer: Randall Degges <r@rdegges.com>
     description: Static analysis and live harness verification for agent skills.
+    license: MIT
     formats:
       - deb
       - rpm
@@ -59,6 +59,8 @@ nfpms:
     contents:
       - src: README.md
         dst: /usr/share/doc/sk-lint/README.md
+      - src: LICENSE
+        dst: /usr/share/doc/sk-lint/LICENSE
 
 snapshot:
   # Semver-friendly, so .deb and .rpm builds accept snapshot versions.
@@ -121,6 +123,7 @@ release:
 #   - name: sk-lint
 #     homepage: https://github.com/rdegges/sk-lint
 #     description: Static analysis and live harness verification for agent skills.
+#     license: MIT
 #     directory: bucket
 #     repository:
 #       owner: rdegges
@@ -129,9 +132,8 @@ release:
 #       branch: main
 #
 # Winget. Fork microsoft/winget-pkgs, store a token that can push to your fork
-# and open a pull request as WINGET_TOKEN, and set license to the SPDX id from
-# a LICENSE file (this repo does not have one yet). publisher, license, and
-# short_description are required.
+# and open a pull request as WINGET_TOKEN. publisher, license, and
+# short_description are required. license is the SPDX id from LICENSE.
 #
 # winget:
 #   - name: sk-lint
@@ -141,7 +143,7 @@ release:
 #     homepage: https://github.com/rdegges/sk-lint
 #     short_description: Static analysis and harness verification for agent skills.
 #     description: Static analysis and live harness verification for agent skills.
-#     license: CHANGE-ME
+#     license: MIT
 #     repository:
 #       owner: rdegges
 #       name: winget-pkgs
