@@ -12,18 +12,21 @@ import (
 const usageText = `Usage: sk-lint <command> [arguments]
 
 Commands:
-  lint <path>   statically check a skill folder
-  verify        runtime harness verification (not implemented)
+  lint <path>                      statically check a skill folder
+  verify --harness <name> <path>   lint, then verify with a live harness
 
 Flags:
   -h, --help           show this help
   -version, --version  print the build version
 
-lint exits 0 when the skill folder is valid. Problems and bad usage exit non-zero.
-verify is not implemented yet and exits non-zero.
-`
+verify flags:
+  --harness <name>     harness to run; repeat or comma-separate names, or use all
+  --live               optional live session check (needs harness auth; off by default)
 
-const verifyUnimplementedMsg = "runtime harness verification is not implemented yet"
+lint exits 0 when the skill folder is valid. Problems and bad usage exit non-zero.
+verify runs the static lint first, then each requested harness. It exits 0 only
+when lint and every harness pass.
+`
 
 // version, commit, and date are overridden with -ldflags on release builds.
 var (
@@ -81,17 +84,6 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 	for _, d := range diags {
 		fmt.Fprintln(stderr, d.String())
 	}
-	return 1
-}
-
-func runVerify(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 1 && isHelp(args[0]) {
-		fmt.Fprint(stdout, usageText)
-		return 0
-	}
-	// Do not inspect the path or print a pass/fail verdict. Verification
-	// does not exist yet, and a stub result would be a lie.
-	fmt.Fprintln(stderr, verifyUnimplementedMsg)
 	return 1
 }
 

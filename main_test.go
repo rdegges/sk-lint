@@ -11,6 +11,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
+		os.Exit(runFakeClaude(os.Args[1:]))
+	}
 	if os.Getenv("SK_LINT_HELPER") == "1" {
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "--" {
@@ -171,25 +174,25 @@ func TestVersionFlag(t *testing.T) {
 	}
 }
 
-func TestVerifyDoesNotFakeResults(t *testing.T) {
-	dir := skillDir(t, "verify-skill", basicMD("verify-skill", "Should not be verified."))
-	sets := [][]string{
-		{"verify"},
-		{"verify", dir},
-		{"verify", filepath.Join(t.TempDir(), "missing")},
-		{"verify", "--bogus"},
-		{"verify", dir, "extra"},
+func TestVerifyUsage(t *testing.T) {
+	dir := skillDir(t, "verify-skill", basicMD("verify-skill", "Needs a harness flag."))
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "no args", args: []string{"verify"}, want: "usage: sk-lint verify --harness <name> <path>"},
+		{name: "path only", args: []string{"verify", dir}, want: "usage: sk-lint verify --harness <name> <path>"},
+		{name: "missing path", args: []string{"verify", "--harness", "claude"}, want: "usage: sk-lint verify --harness <name> <path>"},
+		{name: "unknown flag", args: []string{"verify", "--bogus", dir}, want: "unknown verify flag"},
+		{name: "unknown harness", args: []string{"verify", "--harness", "nope", dir}, want: `unknown harness "nope"`},
+		{name: "empty harness", args: []string{"verify", "--harness=", dir}, want: "usage: sk-lint verify --harness <name> <path>"},
 	}
-	for _, args := range sets {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			stdout, stderr, code := cli(t, args...)
-			if code != 1 || stdout != "" || stderr != verifyUnimplementedMsg+"\n" {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cli(t, tc.args...)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, tc.want) {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
-			}
-			for _, banned := range []string{"passed", "failed", ": ok", "valid"} {
-				if strings.Contains(stderr, banned) {
-					t.Fatalf("verify output looks like a result (%q): %q", banned, stderr)
-				}
 			}
 		})
 	}
@@ -239,7 +242,7 @@ func TestSubprocessExitCodes(t *testing.T) {
 	}
 
 	stdout, stderr, code = runBin(t, "verify", dir)
-	if code != 1 || stdout != "" || stderr != verifyUnimplementedMsg+"\n" {
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "usage: sk-lint verify --harness <name> <path>") {
 		t.Fatalf("verify code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 

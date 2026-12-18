@@ -24,18 +24,60 @@ Lint one skill folder:
 or consecutive hyphens), and checks that the folder name matches `name`.
 A clean skill exits 0. Problems, a missing path, and bad usage exit non-zero.
 
-`verify` is the runtime harness check. It is not implemented yet:
+`lint` is Layer 1: fast, static, and happy to run with no other tools
+installed.
+
+## Verify with a live harness
+
+`verify` is Layer 2. It runs the static lint first, then asks a real harness
+CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 
 ```
-./sk-lint verify
+./sk-lint verify --harness claude path/to/skill
+./sk-lint verify --harness=claude path/to/skill
 ```
 
-That command exits non-zero and does not report a verification result.
+`--harness` can be repeated or comma-separated. `--harness all` runs every
+harness this build knows about. Today that list is just `claude`.
+
+A clean run prints the lint `ok` line and one `ok` line per harness, including
+the harness CLI version when it reports one. Lint problems, harness failures,
+a missing harness binary, and bad usage all exit non-zero.
+
+### Claude Code (`claude`)
+
+Install [Claude Code](https://code.claude.com/docs/en/setup) so `claude` is on
+your `PATH`. If the binary lives somewhere else, set `SK_LINT_CLAUDE` to that
+path.
+
+Default Claude Code verification does not need a login, an API key, or a paid
+model call. `sk-lint` copies the skill into a temporary workspace, points
+`HOME` and `CLAUDE_CONFIG_DIR` at that workspace, and then runs the real
+`claude` CLI:
+
+1. `claude --version`
+2. `claude plugin validate` on the staged `skills/` directory, with `--strict`
+3. `claude plugin validate` on a temporary plugin that contains the skill
+4. `claude --plugin-dir <plugin> plugin details sk-lint-verify`, which has to
+   list the skill
+
+The temporary workspace is deleted when the run finishes. Your real
+`~/.claude` directory is left alone.
+
+`--live` is optional. It starts a short `claude -p` session and checks that
+the model can see the skill. That path needs a Claude Code login or
+`ANTHROPIC_API_KEY`, and it can incur usage. Leave it off unless you want
+that extra check.
+
+```
+./sk-lint verify --harness claude --live path/to/skill
+```
 
 You can also run it without building a binary:
 
 ```
 go run . lint path/to/skill
+go run . verify --harness claude path/to/skill
 ```
 
 Print the build version:
