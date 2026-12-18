@@ -1,4 +1,4 @@
-package main
+package verify
 
 import (
 	"encoding/json"
@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// runFakeClaude is a cross-platform stand-in for the Claude Code CLI.
+// RunFakeClaude is a cross-platform stand-in for the Claude Code CLI.
 // Tests point SK_LINT_CLAUDE at the test binary and set SK_LINT_FAKE_CLAUDE=1
 // so this runs through TestMain on Linux, macOS, and Windows.
-func runFakeClaude(args []string) int {
+func RunFakeClaude(args []string) int {
 	logFakeClaude(args)
 
 	if os.Getenv("SK_LINT_FAKE_CLAUDE_VERSION_FAIL") == "1" {

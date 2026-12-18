@@ -1,18 +1,59 @@
-package main
+package verify
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rdegges/sk-lint/internal/lint"
 )
 
 func useFakeClaude(t *testing.T) {
 	t.Helper()
 	t.Setenv("SK_LINT_CLAUDE", os.Args[0])
 	t.Setenv("SK_LINT_FAKE_CLAUDE", "1")
+}
+
+func runVerify(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(args, &stdout, &stderr)
+	return stdout.String(), stderr.String(), code
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func basicMD(name, desc string) string {
+	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n# %s\n", name, desc, name)
+}
+
+func skillDir(t *testing.T, name, content string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	writeFile(t, filepath.Join(dir, lint.SkillFileName), content)
+	return dir
+}
+
+func mustAbs(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
 }
 
 func TestParseVerifyArgs(t *testing.T) {
@@ -64,7 +105,7 @@ func TestVerifyMissingClaude(t *testing.T) {
 	t.Setenv("SK_LINT_CLAUDE", filepath.Join(t.TempDir(), "missing-claude"))
 	t.Setenv("SK_LINT_FAKE_CLAUDE", "")
 	dir := skillDir(t, "needs-claude", basicMD("needs-claude", "Needs the Claude CLI."))
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", dir)
 	if code != 1 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -82,7 +123,7 @@ func TestVerifyMissingClaude(t *testing.T) {
 func TestVerifyClaudeSuccess(t *testing.T) {
 	useFakeClaude(t)
 	dir := skillDir(t, "good-skill", basicMD("good-skill", "A skill Claude Code can load."))
-	stdout, stderr, code := cli(t, "verify", "--harness=claude", dir)
+	stdout, stderr, code := runVerify(t, "--harness=claude", dir)
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -97,7 +138,7 @@ func TestVerifyClaudeSuccess(t *testing.T) {
 func TestVerifyClaudeFailureCapturesDiagnostics(t *testing.T) {
 	useFakeClaude(t)
 	dir := skillDir(t, "bad-skill", "no frontmatter\nCLAUDE_VALIDATE_FAIL\n")
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", dir)
 	if code != 1 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -116,7 +157,7 @@ func TestVerifyClaudeDetailsFailure(t *testing.T) {
 	useFakeClaude(t)
 	t.Setenv("SK_LINT_FAKE_CLAUDE_DETAILS", "fail")
 	dir := skillDir(t, "detail-skill", basicMD("detail-skill", "Discovery should fail."))
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", dir)
 	if code != 1 || !strings.Contains(stderr, "forced details failure") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -125,7 +166,7 @@ func TestVerifyClaudeDetailsFailure(t *testing.T) {
 func TestVerifyClaudeReservedName(t *testing.T) {
 	useFakeClaude(t)
 	dir := skillDir(t, "synced", basicMD("synced", "Reserved Claude Code folder name."))
-	_, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	_, stderr, code := runVerify(t, "--harness", "claude", dir)
 	if code != 1 || !strings.Contains(stderr, `reserves the folder name "synced"`) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
@@ -145,7 +186,7 @@ func TestVerifyIsolationLeavesUserHomeAlone(t *testing.T) {
 	beforeList := dirListing(t, realClaude)
 
 	dir := skillDir(t, "iso-skill", basicMD("iso-skill", "Must stay inside a temp workspace."))
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", dir)
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -210,7 +251,7 @@ func TestVerifyIsolationLeavesUserHomeAlone(t *testing.T) {
 func TestVerifyLiveRequiresAuth(t *testing.T) {
 	useFakeClaude(t)
 	dir := skillDir(t, "live-skill", basicMD("live-skill", "Live check needs auth."))
-	_, stderr, code := cli(t, "verify", "--harness", "claude", "--live", dir)
+	_, stderr, code := runVerify(t, "--harness", "claude", "--live", dir)
 	if code != 1 || !strings.Contains(stderr, "--live needs a Claude Code login") {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
@@ -220,7 +261,7 @@ func TestVerifyLiveSuccess(t *testing.T) {
 	useFakeClaude(t)
 	t.Setenv("SK_LINT_FAKE_CLAUDE_AUTH", "1")
 	dir := skillDir(t, "live-ok", basicMD("live-ok", "Live check with fake auth."))
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", "--live", dir)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", "--live", dir)
 	if code != 0 || stderr != "" || !strings.Contains(stdout, "claude 2.1.353: ok") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -229,22 +270,12 @@ func TestVerifyLiveSuccess(t *testing.T) {
 func TestVerifyMissingPathSkipsHarness(t *testing.T) {
 	useFakeClaude(t)
 	missing := filepath.Join(t.TempDir(), "no-such-skill")
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", missing)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", missing)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "path does not exist") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	if strings.Contains(stderr, "claude") {
 		t.Fatalf("missing path should not invoke the harness: %q", stderr)
-	}
-}
-
-func TestVerifyHelpStillWorks(t *testing.T) {
-	stdout, stderr, code := cli(t, "verify", "--help")
-	if code != 0 || stderr != "" {
-		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "verify --harness") || !strings.Contains(stdout, "--live") {
-		t.Fatalf("help missing verify flags: %q", stdout)
 	}
 }
 
@@ -257,7 +288,7 @@ func TestClaudeRealCLI(t *testing.T) {
 	t.Setenv("SK_LINT_FAKE_CLAUDE", "")
 
 	good := skillDir(t, "real-good", basicMD("real-good", "A valid skill for the real Claude Code CLI."))
-	stdout, stderr, code := cli(t, "verify", "--harness", "claude", good)
+	stdout, stderr, code := runVerify(t, "--harness", "claude", good)
 	if code != 0 || stderr != "" {
 		t.Fatalf("valid skill code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -266,7 +297,7 @@ func TestClaudeRealCLI(t *testing.T) {
 	}
 
 	bad := skillDir(t, "real-bad", "---\n- not a mapping\n---\n# bad\n")
-	stdout, stderr, code = cli(t, "verify", "--harness", "claude", bad)
+	stdout, stderr, code = runVerify(t, "--harness", "claude", bad)
 	if code != 1 {
 		t.Fatalf("invalid skill code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}

@@ -3,16 +3,20 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rdegges/sk-lint/internal/lint"
+	"github.com/rdegges/sk-lint/internal/verify"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
-		os.Exit(runFakeClaude(os.Args[1:]))
+		os.Exit(verify.RunFakeClaude(os.Args[1:]))
 	}
 	if os.Getenv("SK_LINT_HELPER") == "1" {
 		args := os.Args[1:]
@@ -29,6 +33,51 @@ func cli(t *testing.T, args ...string) (string, string, int) {
 	var stdout, stderr bytes.Buffer
 	code := run(args, &stdout, &stderr)
 	return stdout.String(), stderr.String(), code
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func basicMD(name, desc string) string {
+	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n# %s\n", name, desc, name)
+}
+
+func skillDir(t *testing.T, name, content string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	writeFile(t, filepath.Join(dir, lint.SkillFileName), content)
+	return dir
+}
+
+func mustAbs(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
+}
+
+func texts(diags []lint.Diagnostic) string {
+	var b strings.Builder
+	for _, d := range diags {
+		b.WriteString(d.String())
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func useFakeClaude(t *testing.T) {
+	t.Helper()
+	t.Setenv("SK_LINT_CLAUDE", os.Args[0])
+	t.Setenv("SK_LINT_FAKE_CLAUDE", "1")
 }
 
 func TestCLILintSuccessAndFailure(t *testing.T) {
@@ -51,8 +100,8 @@ func TestCLILintSuccessAndFailure(t *testing.T) {
 	}
 
 	// The CLI prints the same text the library returns.
-	if stderr != texts(lint(bad)) {
-		t.Fatalf("cli stderr:\n%s\nlint:\n%s", stderr, texts(lint(bad)))
+	if stderr != texts(lint.Lint(bad)) {
+		t.Fatalf("cli stderr:\n%s\nlint:\n%s", stderr, texts(lint.Lint(bad)))
 	}
 }
 
@@ -198,13 +247,38 @@ func TestVerifyUsage(t *testing.T) {
 	}
 }
 
+func TestVerifyHelpStillWorks(t *testing.T) {
+	stdout, stderr, code := cli(t, "verify", "--help")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "verify --harness") || !strings.Contains(stdout, "--live") {
+		t.Fatalf("help missing verify flags: %q", stdout)
+	}
+}
+
+func TestCLIVerifyClaudeSuccess(t *testing.T) {
+	useFakeClaude(t)
+	dir := skillDir(t, "cli-verify-skill", basicMD("cli-verify-skill", "CLI verify with fake Claude."))
+	stdout, stderr, code := cli(t, "verify", "--harness", "claude", dir)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
+		t.Fatalf("stdout %q", stdout)
+	}
+	if !strings.Contains(stdout, "claude 2.1.353: ok") {
+		t.Fatalf("missing harness ok: %q", stdout)
+	}
+}
+
 func TestCLICombinedOutput(t *testing.T) {
 	dir := skillDir(t, "my-skill", "---\nname: Bad_Name\ndescription: \"   \"\nextra: 1\n---\n")
 	stdout, stderr, code := cli(t, "lint", dir)
 	if code != 1 || stdout != "" {
 		t.Fatalf("code=%d stdout=%q", code, stdout)
 	}
-	if stderr != texts(lint(dir)) {
+	if stderr != texts(lint.Lint(dir)) {
 		t.Fatalf("stderr:\n%s", stderr)
 	}
 }

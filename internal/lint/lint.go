@@ -1,4 +1,4 @@
-package main
+package lint
 
 import (
 	"fmt"
@@ -11,14 +11,14 @@ import (
 )
 
 const (
-	// skillFileName is the manifest required by the Agent Skills
+	// SkillFileName is the manifest required by the Agent Skills
 	// directory structure:
 	// https://agentskills.io/specification#directory-structure
 	// "A skill is a directory containing, at minimum, a SKILL.md file".
 	// OpenAI matches that name case-insensitively
 	// (https://developers.openai.com/api/docs/guides/tools-skills), but
 	// the spec spells it SKILL.md, and any other case fails on Linux.
-	skillFileName = "SKILL.md"
+	SkillFileName = "SKILL.md"
 
 	// minNameLen and maxNameLen bound `name` after surrounding whitespace
 	// is trimmed. Unicode code points, not UTF-16 code units and not bytes.
@@ -101,22 +101,23 @@ var allowedFields = map[string]struct{}{
 	"allowed-tools": {},
 }
 
-type diagnostic struct {
-	path  string
-	field string
-	msg   string
+// Diagnostic is one lint or harness finding. Path and Field may be empty.
+type Diagnostic struct {
+	Path  string
+	Field string
+	Msg   string
 }
 
-func (d diagnostic) String() string {
+func (d Diagnostic) String() string {
 	switch {
-	case d.path != "" && d.field != "":
-		return fmt.Sprintf("%s: field %q: %s", d.path, d.field, d.msg)
-	case d.path != "":
-		return fmt.Sprintf("%s: %s", d.path, d.msg)
-	case d.field != "":
-		return fmt.Sprintf("field %q: %s", d.field, d.msg)
+	case d.Path != "" && d.Field != "":
+		return fmt.Sprintf("%s: field %q: %s", d.Path, d.Field, d.Msg)
+	case d.Path != "":
+		return fmt.Sprintf("%s: %s", d.Path, d.Msg)
+	case d.Field != "":
+		return fmt.Sprintf("field %q: %s", d.Field, d.Msg)
 	default:
-		return d.msg
+		return d.Msg
 	}
 }
 
@@ -125,30 +126,30 @@ type fieldMsg struct {
 	msg   string
 }
 
-func toDiags(path string, msgs []fieldMsg) []diagnostic {
-	out := make([]diagnostic, len(msgs))
+func toDiags(path string, msgs []fieldMsg) []Diagnostic {
+	out := make([]Diagnostic, len(msgs))
 	for i, m := range msgs {
-		out[i] = diagnostic{path: path, field: m.field, msg: m.msg}
+		out[i] = Diagnostic{Path: path, Field: m.field, Msg: m.msg}
 	}
 	return out
 }
 
-// lint checks one skill folder. path may be the folder itself; a nested
+// Lint checks one skill folder. path may be the folder itself; a nested
 // SKILL.md in a subdirectory is not a substitute for one at the folder root.
-func lint(path string) []diagnostic {
+func Lint(path string) []Diagnostic {
 	if strings.TrimSpace(path) == "" {
-		return []diagnostic{{msg: "path is required"}}
+		return []Diagnostic{{Msg: "path is required"}}
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return []diagnostic{{path: path, msg: "cannot read path: " + err.Error()}}
+		return []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
 	}
 	info, diags := statFollow(abs)
 	if diags != nil {
 		return diags
 	}
 	if !info.IsDir() {
-		return []diagnostic{{path: abs, msg: "not a directory"}}
+		return []Diagnostic{{Path: abs, Msg: "not a directory"}}
 	}
 	// Use the folder name the caller pointed at. FileInfo.Name after Stat
 	// follows symlinks and would be the target directory, not the name the
@@ -156,55 +157,55 @@ func lint(path string) []diagnostic {
 	return lintDir(abs, filepath.Base(abs))
 }
 
-func statFollow(path string) (os.FileInfo, []diagnostic) {
+func statFollow(path string) (os.FileInfo, []Diagnostic) {
 	lst, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, []diagnostic{{path: path, msg: "path does not exist"}}
+			return nil, []Diagnostic{{Path: path, Msg: "path does not exist"}}
 		}
-		return nil, []diagnostic{{path: path, msg: "cannot read path: " + err.Error()}}
+		return nil, []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
 	}
 	if lst.Mode()&os.ModeSymlink != 0 {
 		info, err := os.Stat(path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil, []diagnostic{{path: path, msg: "broken symlink"}}
+				return nil, []Diagnostic{{Path: path, Msg: "broken symlink"}}
 			}
-			return nil, []diagnostic{{path: path, msg: "cannot read path: " + err.Error()}}
+			return nil, []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
 		}
 		return info, nil
 	}
 	return lst, nil
 }
 
-func lintDir(dir, dirBase string) []diagnostic {
-	skillPath := filepath.Join(dir, skillFileName)
+func lintDir(dir, dirBase string) []Diagnostic {
+	skillPath := filepath.Join(dir, SkillFileName)
 	lst, err := os.Lstat(skillPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return []diagnostic{{path: dir, msg: "missing SKILL.md"}}
+			return []Diagnostic{{Path: dir, Msg: "missing SKILL.md"}}
 		}
-		return []diagnostic{{path: skillPath, msg: "cannot read file: " + err.Error()}}
+		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
 	}
 	if lst.Mode()&os.ModeSymlink != 0 {
 		info, err := os.Stat(skillPath)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return []diagnostic{{path: skillPath, msg: "broken symlink"}}
+				return []Diagnostic{{Path: skillPath, Msg: "broken symlink"}}
 			}
-			return []diagnostic{{path: skillPath, msg: "cannot read file: " + err.Error()}}
+			return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
 		}
 		lst = info
 	}
 	if !lst.Mode().IsRegular() {
-		return []diagnostic{{path: skillPath, msg: "SKILL.md is not a regular file"}}
+		return []Diagnostic{{Path: skillPath, Msg: "SKILL.md is not a regular file"}}
 	}
 	if lst.Size() > maxSkillFileBytes {
-		return []diagnostic{{path: skillPath, msg: tooLargeMsg(lst.Size())}}
+		return []Diagnostic{{Path: skillPath, Msg: tooLargeMsg(lst.Size())}}
 	}
 	data, err := os.ReadFile(skillPath)
 	if err != nil {
-		return []diagnostic{{path: skillPath, msg: "cannot read file: " + err.Error()}}
+		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
 	}
 	return validateSkill(skillPath, dirBase, string(data))
 }
@@ -213,17 +214,17 @@ func tooLargeMsg(n int64) string {
 	return fmt.Sprintf("file is too large (%d bytes; limit is %d)", n, maxSkillFileBytes)
 }
 
-func validateSkill(skillPath, dirBase, content string) []diagnostic {
+func validateSkill(skillPath, dirBase, content string) []Diagnostic {
 	if int64(len(content)) > maxSkillFileBytes {
-		return []diagnostic{{path: skillPath, msg: tooLargeMsg(int64(len(content)))}}
+		return []Diagnostic{{Path: skillPath, Msg: tooLargeMsg(int64(len(content)))}}
 	}
 	raw, _, err := extractFrontmatter(content)
 	if err != nil {
-		return []diagnostic{{path: skillPath, msg: err.Error()}}
+		return []Diagnostic{{Path: skillPath, Msg: err.Error()}}
 	}
 	fields, problems, err := decodeFrontmatter(raw)
 	if err != nil {
-		return []diagnostic{{path: skillPath, msg: err.Error()}}
+		return []Diagnostic{{Path: skillPath, Msg: err.Error()}}
 	}
 	if len(problems) > 0 {
 		return toDiags(skillPath, problems)
@@ -231,7 +232,7 @@ func validateSkill(skillPath, dirBase, content string) []diagnostic {
 	return validateFields(skillPath, dirBase, fields)
 }
 
-func validateFields(skillPath, dirBase string, fields map[string]any) []diagnostic {
+func validateFields(skillPath, dirBase string, fields map[string]any) []Diagnostic {
 	var msgs []fieldMsg
 	msgs = append(msgs, unknownFields(fields)...)
 	msgs = append(msgs, validateName(fields, dirBase)...)
