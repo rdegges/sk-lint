@@ -65,9 +65,9 @@ snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
 changelog:
-  sort: asc
   # git log works in CI snapshots and local checks. Full history is checked out
-  # in both workflows. Plain-English commits land in Other changes.
+  # in both workflows. Entries stay in git order, newest first. Plain-English
+  # commits land in Other changes. GoReleaser's sort field is alphabetical.
   use: git
   # Group headings already add a bullet. The format is the commit text only.
   format: "{{ .Message }}"
