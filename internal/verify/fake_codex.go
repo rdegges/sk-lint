@@ -19,6 +19,9 @@ func fakeHarnessMain(args []string) int {
 	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
 		return RunFakeClaude(args)
 	}
+	if os.Getenv("SK_LINT_FAKE_PI") == "1" {
+		return RunFakePi(args)
+	}
 	return -1
 }
 
