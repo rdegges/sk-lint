@@ -38,7 +38,7 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 ```
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
-harness this build knows about. Today that list is `claude` and `pi`.
+harness this build knows about. Today that list is `claude`, `codex`, and `pi`.
 
 A clean run prints the lint `ok` line and one `ok` line per harness, including
 the harness CLI version when it reports one. Lint problems, harness failures,
@@ -71,6 +71,38 @@ that extra check.
 
 ```
 ./sk-lint verify --harness claude --live path/to/skill
+```
+
+### OpenAI Codex (`codex`)
+
+Install [Codex CLI](https://developers.openai.com/codex/cli) so `codex` is on
+your `PATH`. If the binary lives somewhere else, set `SK_LINT_CODEX` to that
+path.
+
+Default Codex verification does not need a login, an API key, or a paid model
+call. `sk-lint` copies the skill into a temporary workspace at
+`.agents/skills/<name>`, points `HOME`, `USERPROFILE`, and `CODEX_HOME` at that
+workspace, and then runs the real `codex` CLI:
+
+1. `codex --version`
+2. Codex app-server `skills/list`, which loads the staged repo skill and reports
+   parse errors such as missing frontmatter or a missing `description`
+3. `codex debug prompt-input`, which renders the model-visible skill list and
+   must include the staged skill
+
+The temporary workspace is deleted when the run finishes. Your real `~/.codex`
+directory and `~/.agents/skills` are left alone.
+
+`--live` is optional. It starts a short `codex exec` session and checks that
+the model can see the skill. Because the run isolates `CODEX_HOME`, a saved
+`~/.codex` login is not reused. `--live` needs `CODEX_API_KEY`,
+`OPENAI_API_KEY`, or `CODEX_ACCESS_TOKEN`, and it can incur usage. Leave it
+off unless you want that extra check. Default verify drops those keys so it
+cannot start a billed session.
+
+```
+./sk-lint verify --harness codex path/to/skill
+./sk-lint verify --harness codex --live path/to/skill
 ```
 
 ### Pi (`pi`)
@@ -114,6 +146,7 @@ You can also run it without building a binary:
 ```
 go run . lint path/to/skill
 go run . verify --harness claude path/to/skill
+go run . verify --harness codex path/to/skill
 go run . verify --harness pi path/to/skill
 ```
 
