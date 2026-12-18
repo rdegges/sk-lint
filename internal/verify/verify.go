@@ -1,4 +1,4 @@
-package main
+package verify
 
 import (
 	"fmt"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/rdegges/sk-lint/internal/lint"
 )
 
 const verifyUsage = "usage: sk-lint verify --harness <name> <path>"
@@ -24,7 +26,7 @@ type verifyResult struct {
 	Harness  string
 	Passed   bool
 	Version  string
-	Findings []diagnostic
+	Findings []lint.Diagnostic
 }
 
 // harness is one live coding-agent checker. Adding Cursor, Codex, OpenCode,
@@ -65,11 +67,9 @@ func lookupHarness(name string) (harness, bool) {
 	return h, ok
 }
 
-func runVerify(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 1 && isHelp(args[0]) {
-		fmt.Fprint(stdout, usageText)
-		return 0
-	}
+// Run executes Layer 2 verification for the arguments after `sk-lint verify`.
+// Help handling stays in main so the top-level usage text is printed there.
+func Run(args []string, stdout, stderr io.Writer) int {
 	path, names, opt, errMsg := parseVerifyArgs(args)
 	if errMsg != "" {
 		fmt.Fprintln(stderr, errMsg)
@@ -83,7 +83,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	}
 
 	failed := false
-	diags := lint(path)
+	diags := lint.Lint(path)
 	if len(diags) == 0 {
 		fmt.Fprintf(stdout, "%s: ok\n", abs)
 	} else {
@@ -117,9 +117,9 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func pathMissing(diags []diagnostic) bool {
+func pathMissing(diags []lint.Diagnostic) bool {
 	for _, d := range diags {
-		if d.msg == "path does not exist" || d.msg == "path is required" || d.msg == "not a directory" || d.msg == "broken symlink" {
+		if d.Msg == "path does not exist" || d.Msg == "path is required" || d.Msg == "not a directory" || d.Msg == "broken symlink" {
 			return true
 		}
 	}
@@ -229,13 +229,13 @@ func failResult(name, version, msg string) verifyResult {
 		Harness:  name,
 		Passed:   false,
 		Version:  version,
-		Findings: []diagnostic{{msg: msg}},
+		Findings: []lint.Diagnostic{{Msg: msg}},
 	}
 }
 
-func failFindings(name, version string, findings []diagnostic) verifyResult {
+func failFindings(name, version string, findings []lint.Diagnostic) verifyResult {
 	if len(findings) == 0 {
-		findings = []diagnostic{{msg: "verification failed"}}
+		findings = []lint.Diagnostic{{Msg: "verification failed"}}
 	}
 	return verifyResult{
 		Harness:  name,

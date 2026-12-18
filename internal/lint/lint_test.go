@@ -1,4 +1,4 @@
-package main
+package lint
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func texts(diags []diagnostic) string {
+func texts(diags []Diagnostic) string {
 	var b strings.Builder
 	for _, d := range diags {
 		b.WriteString(d.String())
@@ -18,14 +18,14 @@ func texts(diags []diagnostic) string {
 	return b.String()
 }
 
-func mustClean(t *testing.T, diags []diagnostic) {
+func mustClean(t *testing.T, diags []Diagnostic) {
 	t.Helper()
 	if len(diags) != 0 {
 		t.Fatalf("expected a clean lint, got:\n%s", texts(diags))
 	}
 }
 
-func mustContain(t *testing.T, diags []diagnostic, subs ...string) {
+func mustContain(t *testing.T, diags []Diagnostic, subs ...string) {
 	t.Helper()
 	got := texts(diags)
 	if got == "" {
@@ -38,7 +38,7 @@ func mustContain(t *testing.T, diags []diagnostic, subs ...string) {
 	}
 }
 
-func mustNotContain(t *testing.T, diags []diagnostic, subs ...string) {
+func mustNotContain(t *testing.T, diags []Diagnostic, subs ...string) {
 	t.Helper()
 	got := texts(diags)
 	for _, s := range subs {
@@ -48,7 +48,7 @@ func mustNotContain(t *testing.T, diags []diagnostic, subs ...string) {
 	}
 }
 
-func mustCount(t *testing.T, diags []diagnostic, n int) {
+func mustCount(t *testing.T, diags []Diagnostic, n int) {
 	t.Helper()
 	if len(diags) != n {
 		t.Fatalf("got %d diagnostics, want %d:\n%s", len(diags), n, texts(diags))
@@ -146,7 +146,7 @@ func TestLintSpecExample(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "references", "REFERENCE.md"), "details\n")
 	writeFile(t, filepath.Join(dir, "assets", "logo.txt"), "logo\n")
 	writeFile(t, filepath.Join(dir, "notes.txt"), "junk is fine\n")
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 }
 
 func TestLintValidShapes(t *testing.T) {
@@ -171,7 +171,7 @@ func TestLintValidShapes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := skillDir(t, tc.dir, tc.content)
-			mustClean(t, lint(dir))
+			mustClean(t, Lint(dir))
 		})
 	}
 }
@@ -180,7 +180,7 @@ func TestLintNameLength(t *testing.T) {
 	name64 := strings.Repeat("a", 64)
 	mustClean(t, validateSkill("SKILL.md", name64, basicMD(name64, "At the limit.")))
 	dir := skillDir(t, name64, basicMD(name64, "At the limit on disk."))
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 
 	name65 := strings.Repeat("b", 65)
 	diags := validateSkill("SKILL.md", name65, basicMD(name65, "Too long."))
@@ -298,11 +298,11 @@ func TestLintNameFormat(t *testing.T) {
 				mustNotContain(t, diags, tc.notWant...)
 			}
 			for _, d := range diags {
-				if d.field != "name" {
-					t.Fatalf("field %q, want name: %s", d.field, d)
+				if d.Field != "name" {
+					t.Fatalf("field %q, want name: %s", d.Field, d)
 				}
-				if !strings.HasSuffix(d.path, "SKILL.md") {
-					t.Fatalf("path %q", d.path)
+				if !strings.HasSuffix(d.Path, "SKILL.md") {
+					t.Fatalf("path %q", d.Path)
 				}
 			}
 		})
@@ -471,7 +471,7 @@ func TestLintYAMLTypes(t *testing.T) {
 			diags := validateSkill("SKILL.md", "my-skill", tc.in)
 			mustContain(t, diags, tc.want)
 			for _, d := range diags {
-				if d.field == "" {
+				if d.Field == "" {
 					t.Fatalf("type error missing field context: %s", d)
 				}
 			}
@@ -483,7 +483,7 @@ func TestLintMetadataValueOrder(t *testing.T) {
 	in := "---\nname: my-skill\ndescription: hi\nmetadata:\n  zeta: 1\n  alpha: true\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 2)
-	if diags[0].field != "metadata.alpha" || diags[1].field != "metadata.zeta" {
+	if diags[0].Field != "metadata.alpha" || diags[1].Field != "metadata.zeta" {
 		t.Fatalf("order: %s", texts(diags))
 	}
 }
@@ -492,7 +492,7 @@ func TestLintUnknownFields(t *testing.T) {
 	in := "---\nzeta: 1\nalpha: 2\nname: my-skill\ndescription: hi\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 2)
-	if diags[0].field != "alpha" || diags[1].field != "zeta" {
+	if diags[0].Field != "alpha" || diags[1].Field != "zeta" {
 		t.Fatalf("order: %s", texts(diags))
 	}
 	mustContain(t, diags, "is not a known frontmatter field")
@@ -551,8 +551,8 @@ func TestLintParseErrorsAreExclusive(t *testing.T) {
 			mustCount(t, diags, 1)
 			mustContain(t, diags, tc.want)
 			mustNotContain(t, diags, tc.skip)
-			if !strings.HasSuffix(diags[0].path, "SKILL.md") {
-				t.Fatalf("path %q", diags[0].path)
+			if !strings.HasSuffix(diags[0].Path, "SKILL.md") {
+				t.Fatalf("path %q", diags[0].Path)
 			}
 		})
 	}
@@ -566,15 +566,15 @@ func TestLintCRLFAndBOM(t *testing.T) {
 		"---\t\r\n" +
 		"Body\r\n---\r\nmore\r\n"
 	dir := skillDir(t, "nasty-valid", nasty)
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 
 	cr := "---\rname: mac-skill\rdescription: Old Mac newlines.\r---\r# hi\r"
 	dir = skillDir(t, "mac-skill", cr)
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 
 	ws := "---\r\nname: \"   \"\r\ndescription: \"   \"\r\n---\r\n"
 	dir = skillDir(t, "ws-skill", ws)
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustContain(t, diags, "SKILL.md", `field "name": must be a non-empty string`, `field "description": must be a non-empty string`)
 
 	unclosed := "\uFEFF---\r\nname: x\r\n"
@@ -586,7 +586,7 @@ func TestLintCRLFAndBOM(t *testing.T) {
 
 func TestLintCombinedProblems(t *testing.T) {
 	dir := skillDir(t, "my-skill", "---\nname: Bad_Name\ndescription: \"   \"\nextra: 1\n---\n")
-	diags := lint(dir)
+	diags := Lint(dir)
 	skill := filepath.Join(mustAbs(t, dir), "SKILL.md")
 	want := strings.Join([]string{
 		fmt.Sprintf("%s: field \"extra\": is not a known frontmatter field", skill),
@@ -601,13 +601,13 @@ func TestLintCombinedProblems(t *testing.T) {
 
 func TestLintDirectoryMatch(t *testing.T) {
 	dir := skillDir(t, "other-name", basicMD("my-skill", "Wrong folder."))
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `directory name "other-name" must match skill name "my-skill"`)
 
 	// Same bytes, different case, is a different folder name.
 	dir = skillDir(t, "My-Skill", basicMD("my-skill", "Case matters."))
-	diags = lint(dir)
+	diags = Lint(dir)
 	mustContain(t, diags, `directory name "My-Skill" must match skill name "my-skill"`)
 }
 
@@ -616,7 +616,7 @@ func TestLintPathCleaning(t *testing.T) {
 	dir := filepath.Join(root, "clean-skill")
 	writeFile(t, filepath.Join(dir, "SKILL.md"), basicMD("clean-skill", "Clean paths."))
 
-	mustClean(t, lint(dir+string(os.PathSeparator)))
+	mustClean(t, Lint(dir+string(os.PathSeparator)))
 	// Build these with string concat. filepath.Join calls Clean and would
 	// hide a linter that forgot to clean the path itself. Slash is a
 	// separator on Windows too; also try the native separator when it differs.
@@ -625,16 +625,16 @@ func TestLintPathCleaning(t *testing.T) {
 		seps = append(seps, string(os.PathSeparator))
 	}
 	for _, sep := range seps {
-		mustClean(t, lint(root+sep+"missing"+sep+".."+sep+"clean-skill"))
-		mustClean(t, lint(root+sep+sep+"clean-skill"))
-		mustClean(t, lint(root+sep+"."+sep+"clean-skill"))
-		mustClean(t, lint(dir+sep+".."+sep+"clean-skill"))
+		mustClean(t, Lint(root+sep+"missing"+sep+".."+sep+"clean-skill"))
+		mustClean(t, Lint(root+sep+sep+"clean-skill"))
+		mustClean(t, Lint(root+sep+"."+sep+"clean-skill"))
+		mustClean(t, Lint(dir+sep+".."+sep+"clean-skill"))
 	}
 }
 
 func TestLintEmptyPath(t *testing.T) {
 	for _, path := range []string{"", " ", "\t", "\n"} {
-		diags := lint(path)
+		diags := Lint(path)
 		mustCount(t, diags, 1)
 		mustContain(t, diags, "path is required")
 	}
@@ -649,7 +649,7 @@ func TestLintSkillFileSymlinkLoop(t *testing.T) {
 	b := filepath.Join(dir, "other.md")
 	symlinkOrSkip(t, b, a)
 	symlinkOrSkip(t, a, b)
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "cannot read file", "SKILL.md")
 }
@@ -680,7 +680,7 @@ func TestLintDotAndDotDot(t *testing.T) {
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
-	mustClean(t, lint("."))
+	mustClean(t, Lint("."))
 
 	nested := filepath.Join(dir, "scripts")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
@@ -689,7 +689,7 @@ func TestLintDotAndDotDot(t *testing.T) {
 	if err := os.Chdir(nested); err != nil {
 		t.Fatal(err)
 	}
-	mustClean(t, lint(".."))
+	mustClean(t, Lint(".."))
 }
 
 func TestLintNestedFolders(t *testing.T) {
@@ -698,16 +698,16 @@ func TestLintNestedFolders(t *testing.T) {
 	child := filepath.Join(parent, "child-skill")
 	writeFile(t, filepath.Join(child, "SKILL.md"), basicMD("child-skill", "Nested skill."))
 
-	diags := lint(parent)
+	diags := Lint(parent)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "missing SKILL.md")
-	mustClean(t, lint(child))
+	mustClean(t, Lint(child))
 
 	// A valid parent is not responsible for a broken skill nested inside it.
 	writeFile(t, filepath.Join(parent, "SKILL.md"), basicMD("parent", "Parent skill."))
 	writeFile(t, filepath.Join(child, "SKILL.md"), "this is not frontmatter\n")
-	mustClean(t, lint(parent))
-	diags = lint(child)
+	mustClean(t, Lint(parent))
+	diags = Lint(child)
 	mustContain(t, diags, "missing YAML frontmatter")
 }
 
@@ -717,38 +717,38 @@ func TestLintIgnoresWrongSkillFilename(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "case-skill")
 	writeFile(t, filepath.Join(dir, "skill.md"), basicMD("case-skill", "Wrong case."))
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustContain(t, diags, "missing SKILL.md")
 
 	writeFile(t, filepath.Join(dir, "SKILL.MD"), basicMD("case-skill", "Still wrong."))
-	diags = lint(dir)
+	diags = Lint(dir)
 	mustContain(t, diags, "missing SKILL.md")
 
 	writeFile(t, filepath.Join(dir, "SKILL.md"), basicMD("case-skill", "The real one."))
 	writeFile(t, filepath.Join(dir, "skill.md"), "garbage that must be ignored\n")
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 }
 
 func TestLintMissingAndNonDir(t *testing.T) {
 	root := t.TempDir()
 	missing := filepath.Join(root, "nope")
-	diags := lint(missing)
+	diags := Lint(missing)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "path does not exist")
-	if !strings.Contains(diags[0].path, "nope") {
-		t.Fatalf("path %q", diags[0].path)
+	if !strings.Contains(diags[0].Path, "nope") {
+		t.Fatalf("path %q", diags[0].Path)
 	}
 
 	file := filepath.Join(root, "file.md")
 	writeFile(t, file, "hello\n")
-	diags = lint(file)
+	diags = Lint(file)
 	mustContain(t, diags, "not a directory")
 
 	empty := filepath.Join(root, "empty-dir")
 	if err := os.MkdirAll(empty, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	diags = lint(empty)
+	diags = Lint(empty)
 	mustContain(t, diags, "missing SKILL.md")
 }
 
@@ -759,11 +759,11 @@ func TestLintSymlinks(t *testing.T) {
 
 	link := filepath.Join(root, "linked-name")
 	symlinkOrSkip(t, target, link)
-	mustClean(t, lint(link))
+	mustClean(t, Lint(link))
 
 	mismatch := filepath.Join(root, "other-name")
 	symlinkOrSkip(t, target, mismatch)
-	diags := lint(mismatch)
+	diags := Lint(mismatch)
 	mustContain(t, diags, `directory name "other-name" must match skill name "linked-name"`)
 
 	// Chain: outer -> mid -> target. The outer name is what must match.
@@ -775,11 +775,11 @@ func TestLintSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	symlinkOrSkip(t, mid, outer)
-	mustClean(t, lint(outer))
+	mustClean(t, Lint(outer))
 
 	broken := filepath.Join(root, "broken")
 	symlinkOrSkip(t, filepath.Join(root, "missing-target"), broken)
-	diags = lint(broken)
+	diags = Lint(broken)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "broken symlink")
 	mustNotContain(t, diags, "missing SKILL.md", "not a directory")
@@ -788,7 +788,7 @@ func TestLintSymlinks(t *testing.T) {
 	loopB := filepath.Join(root, "loop-b")
 	symlinkOrSkip(t, loopB, loopA)
 	symlinkOrSkip(t, loopA, loopB)
-	diags = lint(loopA)
+	diags = Lint(loopA)
 	mustContain(t, diags, "cannot read path")
 
 	fileDir := filepath.Join(root, "link-file")
@@ -798,14 +798,14 @@ func TestLintSymlinks(t *testing.T) {
 	outside := filepath.Join(root, "outside.md")
 	writeFile(t, outside, basicMD("link-file", "Linked file."))
 	symlinkOrSkip(t, outside, filepath.Join(fileDir, "SKILL.md"))
-	mustClean(t, lint(fileDir))
+	mustClean(t, Lint(fileDir))
 
 	brokenFile := filepath.Join(root, "broken-file")
 	if err := os.MkdirAll(brokenFile, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	symlinkOrSkip(t, filepath.Join(brokenFile, "nope"), filepath.Join(brokenFile, "SKILL.md"))
-	diags = lint(brokenFile)
+	diags = Lint(brokenFile)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "broken symlink", "SKILL.md")
 
@@ -813,13 +813,13 @@ func TestLintSymlinks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dirFile, "SKILL.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	diags = lint(dirFile)
+	diags = Lint(dirFile)
 	mustContain(t, diags, "SKILL.md is not a regular file")
 
 	// Symlink to a regular file is not a skill folder.
 	fileLink := filepath.Join(root, "file-link")
 	symlinkOrSkip(t, outside, fileLink)
-	diags = lint(fileLink)
+	diags = Lint(fileLink)
 	mustContain(t, diags, "not a directory")
 }
 
@@ -840,7 +840,7 @@ func TestLintHugeSparseFile(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "file is too large", "SKILL.md")
 	mustNotContain(t, diags, "missing YAML", "malformed")
@@ -870,7 +870,7 @@ func TestLintUnreadableFile(t *testing.T) {
 		f.Close()
 		t.Skip("this user can read mode 000 files")
 	}
-	diags := lint(dir)
+	diags := Lint(dir)
 	mustContain(t, diags, "cannot read file", "SKILL.md")
 }
 
@@ -878,7 +878,7 @@ func TestLintCloserComment(t *testing.T) {
 	content := "---\nname: my-skill\ndescription: hi\n... \n--- # end of frontmatter\n\nBody\n"
 	mustClean(t, validateSkill("SKILL.md", "my-skill", content))
 	dir := skillDir(t, "my-skill", content)
-	mustClean(t, lint(dir))
+	mustClean(t, Lint(dir))
 }
 
 func TestLintComplexKey(t *testing.T) {

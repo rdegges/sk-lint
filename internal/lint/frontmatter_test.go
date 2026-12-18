@@ -1,4 +1,4 @@
-package main
+package lint
 
 import (
 	"strings"
@@ -317,7 +317,7 @@ func TestAliasExpansionDoesNotHang(t *testing.T) {
 		"name: *d\n" +
 		"description: hi\n" +
 		"---\n"
-	done := make(chan []diagnostic, 1)
+	done := make(chan []Diagnostic, 1)
 	go func() {
 		done <- validateSkill("SKILL.md", "skill", content)
 	}()

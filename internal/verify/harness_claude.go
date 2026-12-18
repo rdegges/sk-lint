@@ -1,4 +1,4 @@
-package main
+package verify
 
 import (
 	"bytes"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/rdegges/sk-lint/internal/lint"
 )
 
 const (
@@ -74,12 +76,12 @@ func (claudeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	}
 
 	folder := skillFolderName(skillDir)
-	var findings []diagnostic
+	var findings []lint.Diagnostic
 	findings = append(findings, claudeReservedName(skillDir, folder)...)
 
 	staged, err := stageClaudeSkill(ws, skillDir, folder)
 	if err != nil {
-		findings = append(findings, diagnostic{path: skillDir, msg: "cannot stage skill for Claude Code: " + err.Error()})
+		findings = append(findings, lint.Diagnostic{Path: skillDir, Msg: "cannot stage skill for Claude Code: " + err.Error()})
 		return failFindings(claudeHarnessName, version, findings)
 	}
 
@@ -101,15 +103,15 @@ func (claudeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 // rewriteClaudeFindings points diagnostics at the original skill instead of
 // the temporary staged copy, and drops duplicate messages from validating
 // both the skills directory and the plugin tree.
-func rewriteClaudeFindings(skillDir string, findings []diagnostic) []diagnostic {
-	skillFile := filepath.Join(skillDir, skillFileName)
+func rewriteClaudeFindings(skillDir string, findings []lint.Diagnostic) []lint.Diagnostic {
+	skillFile := filepath.Join(skillDir, lint.SkillFileName)
 	seen := map[string]struct{}{}
-	out := make([]diagnostic, 0, len(findings))
+	out := make([]lint.Diagnostic, 0, len(findings))
 	for _, d := range findings {
-		if d.path != "" && (strings.HasSuffix(d.path, skillFileName) || strings.Contains(d.path, string(os.PathSeparator)+"skills"+string(os.PathSeparator))) {
-			d.path = skillFile
-		} else if d.path != "" && strings.Contains(d.path, "sk-lint-claude-") {
-			d.path = skillDir
+		if d.Path != "" && (strings.HasSuffix(d.Path, lint.SkillFileName) || strings.Contains(d.Path, string(os.PathSeparator)+"skills"+string(os.PathSeparator))) {
+			d.Path = skillFile
+		} else if d.Path != "" && strings.Contains(d.Path, "sk-lint-claude-") {
+			d.Path = skillDir
 		}
 		key := d.String()
 		if _, ok := seen[key]; ok {
@@ -177,17 +179,17 @@ func parseClaudeVersion(out string) string {
 // or project skill. Plugin skills are namespaced, but a skill that cannot
 // load from ~/.claude/skills or .claude/skills still fails this harness.
 // https://code.claude.com/docs/en/skills
-func claudeReservedName(skillDir, folder string) []diagnostic {
+func claudeReservedName(skillDir, folder string) []lint.Diagnostic {
 	lower := strings.ToLower(folder)
 	switch {
 	case lower == "synced":
-		return []diagnostic{{path: skillDir, msg: `Claude Code reserves the folder name "synced" and will not load this skill`}}
+		return []lint.Diagnostic{{Path: skillDir, Msg: `Claude Code reserves the folder name "synced" and will not load this skill`}}
 	case lower == "anthropic-skills" || strings.HasPrefix(lower, "anthropic-skills:"):
-		return []diagnostic{{path: skillDir, msg: `Claude Code reserves names that are "anthropic-skills" or start with "anthropic-skills:"`}}
+		return []lint.Diagnostic{{Path: skillDir, Msg: `Claude Code reserves names that are "anthropic-skills" or start with "anthropic-skills:"`}}
 	}
 	for _, r := range folder {
 		if r == '<' || unicode.Is(unicode.Cf, r) {
-			return []diagnostic{{path: skillDir, msg: "Claude Code will not load a skill folder whose name contains a zero-width or reserved character"}}
+			return []lint.Diagnostic{{Path: skillDir, Msg: "Claude Code will not load a skill folder whose name contains a zero-width or reserved character"}}
 		}
 	}
 	return nil
@@ -225,7 +227,7 @@ func stageClaudeSkill(ws *isolatedWorkspace, skillDir, folder string) (claudeSta
 	return claudeStage{pluginDir: pluginDir, skillsDir: skillsDir}, nil
 }
 
-func validateClaudeSkills(bin string, ws *isolatedWorkspace, env []string, skillsDir string) []diagnostic {
+func validateClaudeSkills(bin string, ws *isolatedWorkspace, env []string, skillsDir string) []lint.Diagnostic {
 	// A directory named skills makes Claude Code validate the SKILL.md files
 	// inside it. --strict turns missing frontmatter and a missing description
 	// into failures. Those are warnings at runtime, and a skill Claude will
@@ -234,7 +236,7 @@ func validateClaudeSkills(bin string, ws *isolatedWorkspace, env []string, skill
 	return runClaudeValidate(bin, ws, env, skillsDir, true)
 }
 
-func validateClaudePlugin(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []diagnostic {
+func validateClaudePlugin(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []lint.Diagnostic {
 	findings := runClaudeValidate(bin, ws, env, pluginDir, false)
 	stdout, _, code, err := runClaude(bin, ws, env, "plugin", "validate", pluginDir, "--json")
 	if err != nil || code == 2 {
@@ -250,32 +252,32 @@ func validateClaudePlugin(bin string, ws *isolatedWorkspace, env []string, plugi
 			return findings
 		}
 	}
-	findings = append(findings, diagnostic{
-		path: pluginDir,
-		msg:  fmt.Sprintf("Claude Code plugin validate did not list skill %q", folder),
+	findings = append(findings, lint.Diagnostic{
+		Path: pluginDir,
+		Msg:  fmt.Sprintf("Claude Code plugin validate did not list skill %q", folder),
 	})
 	return findings
 }
 
-func discoverClaudeSkill(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []diagnostic {
+func discoverClaudeSkill(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []lint.Diagnostic {
 	stdout, stderr, code, err := runClaude(bin, ws, env, "--plugin-dir", pluginDir, "plugin", "details", claudePluginName)
 	out := strings.TrimSpace(stdout + "\n" + stderr)
 	if err != nil {
-		return []diagnostic{{msg: "claude plugin details failed: " + err.Error()}}
+		return []lint.Diagnostic{{Msg: "claude plugin details failed: " + err.Error()}}
 	}
 	if code != 0 {
 		msg := "claude plugin details failed"
 		if out != "" {
 			msg += ": " + oneLine(fmt.Errorf("%s", out))
 		}
-		return []diagnostic{{msg: msg}}
+		return []lint.Diagnostic{{Msg: msg}}
 	}
 	if !claudeDetailsListsSkill(stdout, folder) {
 		msg := fmt.Sprintf("Claude Code did not discover skill %q from the staged plugin", folder)
 		if out != "" {
 			msg += ": " + oneLine(fmt.Errorf("%s", out))
 		}
-		return []diagnostic{{path: pluginDir, msg: msg}}
+		return []lint.Diagnostic{{Path: pluginDir, Msg: msg}}
 	}
 	return nil
 }
@@ -297,15 +299,15 @@ func claudeDetailsListsSkill(out, folder string) bool {
 	return strings.Contains(out, folder)
 }
 
-func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []diagnostic {
+func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []lint.Diagnostic {
 	stdout, _, code, err := runClaude(bin, ws, env, "auth", "status")
 	if err != nil {
-		return []diagnostic{{msg: "claude auth status failed: " + err.Error()}}
+		return []lint.Diagnostic{{Msg: "claude auth status failed: " + err.Error()}}
 	}
 	loggedIn := code == 0 && (strings.Contains(stdout, `"loggedIn": true`) || strings.Contains(stdout, `"loggedIn":true`))
 	hasKey := envHasValue(env, "ANTHROPIC_API_KEY") || envHasValue(env, "ANTHROPIC_AUTH_TOKEN") || envHasValue(env, "CLAUDE_CODE_OAUTH_TOKEN")
 	if !loggedIn && !hasKey {
-		return []diagnostic{{msg: "--live needs a Claude Code login or ANTHROPIC_API_KEY. Default verify does not start a model session"}}
+		return []lint.Diagnostic{{Msg: "--live needs a Claude Code login or ANTHROPIC_API_KEY. Default verify does not start a model session"}}
 	}
 	prompt := "List the skills you can use. Reply with only the skill names, one per line."
 	out, errOut, code, err := runClaude(bin, ws, env,
@@ -317,30 +319,30 @@ func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDi
 	)
 	combined := strings.TrimSpace(out + "\n" + errOut)
 	if err != nil {
-		return []diagnostic{{msg: "live Claude Code session failed: " + err.Error()}}
+		return []lint.Diagnostic{{Msg: "live Claude Code session failed: " + err.Error()}}
 	}
 	if code != 0 {
 		msg := "live Claude Code session failed"
 		if combined != "" {
 			msg += ": " + oneLine(fmt.Errorf("%s", combined))
 		}
-		return []diagnostic{{msg: msg}}
+		return []lint.Diagnostic{{Msg: msg}}
 	}
 	if !strings.Contains(strings.ToLower(combined), strings.ToLower(folder)) &&
 		!strings.Contains(strings.ToLower(combined), strings.ToLower(claudePluginName+":"+folder)) {
-		return []diagnostic{{msg: fmt.Sprintf("live Claude Code session did not mention skill %q", folder)}}
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Claude Code session did not mention skill %q", folder)}}
 	}
 	return nil
 }
 
-func runClaudeValidate(bin string, ws *isolatedWorkspace, env []string, path string, strict bool) []diagnostic {
+func runClaudeValidate(bin string, ws *isolatedWorkspace, env []string, path string, strict bool) []lint.Diagnostic {
 	args := []string{"plugin", "validate", path, "--json"}
 	if strict {
 		args = append(args, "--strict")
 	}
 	stdout, stderr, code, err := runClaude(bin, ws, env, args...)
 	if err != nil {
-		return []diagnostic{{path: path, msg: "claude plugin validate failed: " + err.Error()}}
+		return []lint.Diagnostic{{Path: path, Msg: "claude plugin validate failed: " + err.Error()}}
 	}
 	if report, ok := parseClaudeValidateJSON(stdout); ok {
 		findings := findingsFromClaudeReport(report)
@@ -349,7 +351,7 @@ func runClaudeValidate(bin string, ws *isolatedWorkspace, env []string, path str
 			if strings.TrimSpace(stderr) != "" {
 				msg += ": " + oneLine(fmt.Errorf("%s", stderr))
 			}
-			findings = append(findings, diagnostic{path: path, msg: msg})
+			findings = append(findings, lint.Diagnostic{Path: path, Msg: msg})
 		}
 		if code == 0 {
 			return nil
@@ -368,7 +370,7 @@ func runClaudeValidate(bin string, ws *isolatedWorkspace, env []string, path str
 	} else {
 		msg += fmt.Sprintf(" (exit %d)", code)
 	}
-	return []diagnostic{{path: path, msg: msg}}
+	return []lint.Diagnostic{{Path: path, Msg: msg}}
 }
 
 type claudeValidateReport struct {
@@ -407,8 +409,8 @@ func parseClaudeValidateJSON(stdout string) (claudeValidateReport, bool) {
 	return report, true
 }
 
-func findingsFromClaudeReport(report claudeValidateReport) []diagnostic {
-	var findings []diagnostic
+func findingsFromClaudeReport(report claudeValidateReport) []lint.Diagnostic {
+	var findings []lint.Diagnostic
 	add := func(file string, issues []claudeValidateIssue, kind string) {
 		for _, issue := range issues {
 			msg := issue.Message
@@ -417,7 +419,7 @@ func findingsFromClaudeReport(report claudeValidateReport) []diagnostic {
 			} else if issue.Path != "" {
 				msg = issue.Path + ": " + msg
 			}
-			findings = append(findings, diagnostic{path: file, msg: msg})
+			findings = append(findings, lint.Diagnostic{Path: file, Msg: msg})
 		}
 	}
 	if report.Manifest != nil {
@@ -431,7 +433,7 @@ func findingsFromClaudeReport(report claudeValidateReport) []diagnostic {
 		add(file.File, file.Warnings, "warning")
 	}
 	if !report.Success && len(findings) == 0 {
-		findings = append(findings, diagnostic{msg: "claude plugin validate failed"})
+		findings = append(findings, lint.Diagnostic{Msg: "claude plugin validate failed"})
 	}
 	if report.Success {
 		return nil
@@ -510,4 +512,8 @@ func envHasValue(env []string, key string) bool {
 		}
 	}
 	return false
+}
+
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
 }

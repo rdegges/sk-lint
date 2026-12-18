@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rdegges/sk-lint/internal/lint"
+	"github.com/rdegges/sk-lint/internal/verify"
 )
 
 const usageText = `Usage: sk-lint <command> [arguments]
@@ -71,7 +74,7 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: sk-lint lint <path>")
 		return 2
 	}
-	diags := lint(args[0])
+	diags := lint.Lint(args[0])
 	if len(diags) == 0 {
 		abs, err := filepath.Abs(args[0])
 		if err != nil {
@@ -85,6 +88,14 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, d.String())
 	}
 	return 1
+}
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && isHelp(args[0]) {
+		fmt.Fprint(stdout, usageText)
+		return 0
+	}
+	return verify.Run(args, stdout, stderr)
 }
 
 func isHelp(s string) bool {
