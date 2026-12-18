@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SK_LINT_FAKE_CURSOR") == "1" {
 		os.Exit(verify.RunFakeCursor(os.Args[1:]))
 	}
+	if os.Getenv("SK_LINT_FAKE_PI") == "1" {
+		os.Exit(verify.RunFakePi(os.Args[1:]))
+	}
 	if os.Getenv("SK_LINT_HELPER") == "1" {
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "--" {
