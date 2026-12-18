@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,6 +83,40 @@ func mustAbs(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return abs
+}
+
+// symlinkOrSkip creates a symlink, or skips when Windows refuses because the
+// process lacks SeCreateSymbolicLinkPrivilege. Hosted runners usually have it.
+func symlinkOrSkip(t *testing.T, oldname, newname string) {
+	t.Helper()
+	err := os.Symlink(oldname, newname)
+	if err == nil {
+		return
+	}
+	if runtime.GOOS == "windows" && strings.Contains(strings.ToLower(err.Error()), "privilege") {
+		t.Skip("creating symlinks is not permitted: " + err.Error())
+	}
+	t.Fatal(err)
+}
+
+// caseSensitiveFS reports whether "SKILL.md" and "skill.md" are different
+// files. macOS and Windows volumes usually fold case, so both names are one
+// file and a test cannot put different contents in each.
+func caseSensitiveFS(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "skill.md"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return true
+		}
+		t.Fatal(err)
+	}
+	f.Close()
+	return false
 }
 
 const specExample = `---
@@ -570,11 +605,18 @@ func TestLintPathCleaning(t *testing.T) {
 
 	mustClean(t, lint(dir+string(os.PathSeparator)))
 	// Build these with string concat. filepath.Join calls Clean and would
-	// hide a linter that forgot to clean the path itself.
-	mustClean(t, lint(root+"/missing/../clean-skill"))
-	mustClean(t, lint(root+"//clean-skill"))
-	mustClean(t, lint(root+"/./clean-skill"))
-	mustClean(t, lint(dir+"/../clean-skill"))
+	// hide a linter that forgot to clean the path itself. Slash is a
+	// separator on Windows too; also try the native separator when it differs.
+	seps := []string{"/"}
+	if string(os.PathSeparator) != "/" {
+		seps = append(seps, string(os.PathSeparator))
+	}
+	for _, sep := range seps {
+		mustClean(t, lint(root+sep+"missing"+sep+".."+sep+"clean-skill"))
+		mustClean(t, lint(root+sep+sep+"clean-skill"))
+		mustClean(t, lint(root+sep+"."+sep+"clean-skill"))
+		mustClean(t, lint(dir+sep+".."+sep+"clean-skill"))
+	}
 }
 
 func TestLintEmptyPath(t *testing.T) {
@@ -592,12 +634,8 @@ func TestLintSkillFileSymlinkLoop(t *testing.T) {
 	}
 	a := filepath.Join(dir, "SKILL.md")
 	b := filepath.Join(dir, "other.md")
-	if err := os.Symlink(b, a); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(a, b); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, b, a)
+	symlinkOrSkip(t, a, b)
 	diags := lint(dir)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "cannot read file", "SKILL.md")
@@ -659,6 +697,9 @@ func TestLintNestedFolders(t *testing.T) {
 }
 
 func TestLintIgnoresWrongSkillFilename(t *testing.T) {
+	if !caseSensitiveFS(t) {
+		t.Skip("filesystem does not distinguish SKILL.md from skill.md")
+	}
 	dir := filepath.Join(t.TempDir(), "case-skill")
 	writeFile(t, filepath.Join(dir, "skill.md"), basicMD("case-skill", "Wrong case."))
 	diags := lint(dir)
@@ -702,37 +743,27 @@ func TestLintSymlinks(t *testing.T) {
 	writeFile(t, filepath.Join(target, "SKILL.md"), basicMD("linked-name", "Via symlink."))
 
 	link := filepath.Join(root, "linked-name")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, target, link)
 	mustClean(t, lint(link))
 
 	mismatch := filepath.Join(root, "other-name")
-	if err := os.Symlink(target, mismatch); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, target, mismatch)
 	diags := lint(mismatch)
 	mustContain(t, diags, `directory name "other-name" must match skill name "linked-name"`)
 
 	// Chain: outer -> mid -> target. The outer name is what must match.
 	mid := filepath.Join(root, "mid-link")
-	if err := os.Symlink(target, mid); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, target, mid)
 	sub := filepath.Join(root, "sub")
 	outer := filepath.Join(sub, "linked-name")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(mid, outer); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, mid, outer)
 	mustClean(t, lint(outer))
 
 	broken := filepath.Join(root, "broken")
-	if err := os.Symlink(filepath.Join(root, "missing-target"), broken); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, filepath.Join(root, "missing-target"), broken)
 	diags = lint(broken)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "broken symlink")
@@ -740,12 +771,8 @@ func TestLintSymlinks(t *testing.T) {
 
 	loopA := filepath.Join(root, "loop-a")
 	loopB := filepath.Join(root, "loop-b")
-	if err := os.Symlink(loopB, loopA); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(loopA, loopB); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, loopB, loopA)
+	symlinkOrSkip(t, loopA, loopB)
 	diags = lint(loopA)
 	mustContain(t, diags, "cannot read path")
 
@@ -755,18 +782,14 @@ func TestLintSymlinks(t *testing.T) {
 	}
 	outside := filepath.Join(root, "outside.md")
 	writeFile(t, outside, basicMD("link-file", "Linked file."))
-	if err := os.Symlink(outside, filepath.Join(fileDir, "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(fileDir, "SKILL.md"))
 	mustClean(t, lint(fileDir))
 
 	brokenFile := filepath.Join(root, "broken-file")
 	if err := os.MkdirAll(brokenFile, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(brokenFile, "nope"), filepath.Join(brokenFile, "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, filepath.Join(brokenFile, "nope"), filepath.Join(brokenFile, "SKILL.md"))
 	diags = lint(brokenFile)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "broken symlink", "SKILL.md")
@@ -780,9 +803,7 @@ func TestLintSymlinks(t *testing.T) {
 
 	// Symlink to a regular file is not a skill folder.
 	fileLink := filepath.Join(root, "file-link")
-	if err := os.Symlink(outside, fileLink); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, fileLink)
 	diags = lint(fileLink)
 	mustContain(t, diags, "not a directory")
 }
