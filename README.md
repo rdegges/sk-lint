@@ -38,7 +38,7 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 ```
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
-harness this build knows about. Today that list is just `claude`.
+harness this build knows about. Today that list is `claude` and `opencode`.
 
 A clean run prints the lint `ok` line and one `ok` line per harness, including
 the harness CLI version when it reports one. Lint problems, harness failures,
@@ -73,11 +73,42 @@ that extra check.
 ./sk-lint verify --harness claude --live path/to/skill
 ```
 
+### OpenCode (`opencode`)
+
+Install [OpenCode](https://opencode.ai/docs/) so `opencode` is on your `PATH`.
+If the binary lives somewhere else, set `SK_LINT_OPENCODE` to that path.
+
+Default OpenCode verification does not need a login, an API key, or a paid
+model call. `sk-lint` copies the skill into a temporary workspace, points
+`HOME`, `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+and `XDG_CACHE_HOME` at that workspace, and then runs the real `opencode` CLI:
+
+1. `opencode --version`
+2. `opencode debug paths`, which has to stay inside the temporary workspace
+3. start a private `opencode serve` and poll `GET /api/skill` until discovery
+   finishes
+4. confirm the staged skill is listed from `.opencode/skills/<name>/SKILL.md`
+   and that OpenCode can read that file back
+
+The temporary workspace is deleted when the run finishes. Your real
+`~/.config/opencode` directory is left alone.
+
+`--live` is optional. It starts a short `opencode run` session and checks that
+the model can see the skill. OpenCode may use a configured provider key or its
+built-in free models. That path can incur usage. Leave it off unless you want
+that extra check.
+
+```
+./sk-lint verify --harness opencode path/to/skill
+./sk-lint verify --harness opencode --live path/to/skill
+```
+
 You can also run it without building a binary:
 
 ```
 go run . lint path/to/skill
 go run . verify --harness claude path/to/skill
+go run . verify --harness opencode path/to/skill
 ```
 
 Print the build version:
