@@ -278,12 +278,16 @@ func TestLintDescriptionLength(t *testing.T) {
 	ok := strings.Repeat("a", 1024)
 	mustClean(t, validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: %s\n---\n", ok)))
 
-	// A trailing space counts. The spec limit is the string the file contains.
+	// A trailing space counts. The spec limit is the raw string, in
+	// Unicode code points (https://agentskills.io/specification#description-field).
 	padded := strings.Repeat("a", 1024) + " "
 	diags := validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: %q\n---\n", padded))
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "must be at most 1024 characters (got 1025)")
 
+	// U+4F60 is one code point and three UTF-8 bytes. U+1F600 is one
+	// code point, two UTF-16 code units, and four UTF-8 bytes. 1024 of
+	// either must pass; a byte or UTF-16 counter would reject them.
 	runes := strings.Repeat("你", 1024)
 	mustClean(t, validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: %s\n---\n", runes)))
 	emoji := strings.Repeat("😀", 1024)
@@ -306,10 +310,19 @@ func TestLintCompatibilityLength(t *testing.T) {
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "compatibility": must be at most 500 characters (got 501)`)
 
-	diags = validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: hi\ncompatibility: \"   \"\n---\n")
+	// Spaces are characters. "Must be 1-500 characters if provided"
+	// (https://agentskills.io/specification#compatibility-field).
+	mustClean(t, validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: hi\ncompatibility: \"   \"\n---\n"))
+	spaces := strings.Repeat(" ", 500)
+	mustClean(t, validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %q\n---\n", spaces)))
+	tooSpaces := strings.Repeat(" ", 501)
+	diags = validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %q\n---\n", tooSpaces))
 	mustCount(t, diags, 1)
-	mustContain(t, diags, `field "compatibility": must be a non-empty string`)
-	mustNotContain(t, diags, "500")
+	mustContain(t, diags, `field "compatibility": must be at most 500 characters (got 501)`)
+
+	diags = validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: hi\ncompatibility: \"\"\n---\n")
+	mustCount(t, diags, 1)
+	mustContain(t, diags, `field "compatibility": must be at least 1 character (got 0)`)
 }
 
 func TestLintRequiredAndEmpty(t *testing.T) {

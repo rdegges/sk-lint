@@ -10,6 +10,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// maxFrontmatterDepth is a local parser guard, not an Agent Skills limit.
+// The spec does not cap YAML nesting
+// (https://agentskills.io/specification#frontmatter). Frontmatter deeper
+// than this (more than 40 nested braces or brackets, or an indent past
+// 80 columns — is rejected so the YAML decoder cannot recurse without
+// bound. See frontmatterTooDeep.
 const maxFrontmatterDepth = 40
 
 var (

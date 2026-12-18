@@ -11,17 +11,87 @@ import (
 )
 
 const (
+	// skillFileName is the manifest required by the Agent Skills
+	// directory structure:
+	// https://agentskills.io/specification#directory-structure
+	// "A skill is a directory containing, at minimum, a SKILL.md file".
+	// OpenAI matches that name case-insensitively
+	// (https://developers.openai.com/api/docs/guides/tools-skills), but
+	// the spec spells it SKILL.md, and any other case fails on Linux.
 	skillFileName = "SKILL.md"
 
-	// Limits from the Agent Skills specification.
-	maxNameLen          = 64
-	maxDescriptionLen   = 1024
+	// minNameLen and maxNameLen bound `name` after surrounding whitespace
+	// is trimmed. Unicode code points, not UTF-16 code units and not bytes.
+	// https://agentskills.io/specification#name-field
+	// "Must be 1-64 characters".
+	// Same section, the allowed set: "unicode lowercase alphanumeric
+	// characters (`a-z`, `0-9`) and hyphens (`-`)". Must not start or end
+	// with "-" or contain "--", and must match the parent directory name.
+	// The parenthetical is the whole set. skills-ref also accepts Unicode
+	// letters via str.isalnum() after NFKC
+	// (https://github.com/agentskills/agentskills/blob/main/skills-ref/src/skills_ref/validator.py).
+	// Claude, Codex, and Cursor/Grok Build all say letters, digits, and
+	// hyphens: https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview
+	// https://developers.openai.com/api/docs/guides/tools-skills
+	// https://cursor.com/docs/skills
+	// The Claude API additionally rejects the reserved words "anthropic"
+	// and "claude". Those names stay legal here; the Agent Skills spec
+	// does not reserve them.
+	minNameLen = 1
+	maxNameLen = 64
+
+	// maxDescriptionLen is the maximum for `description`, in Unicode code
+	// points of the raw YAML string. A trailing space counts. Trimming is
+	// only the non-empty check.
+	// https://agentskills.io/specification#description-field
+	// "Must be 1-1024 characters". The frontmatter table also says "Non-empty".
+	// skills-ref uses Python len() on the raw string, which is this count:
+	// one emoji (U+1F600) is one character, two UTF-16 code units, four bytes.
+	// https://github.com/agentskills/agentskills/blob/main/skills-ref/src/skills_ref/validator.py
+	maxDescriptionLen = 1024
+
+	// minCompatibilityLen and maxCompatibilityLen bound `compatibility`
+	// when the field is present. Count is Unicode code points of the raw
+	// string, including spaces. A value of three spaces is three characters.
+	// https://agentskills.io/specification#compatibility-field
+	// "Must be 1-500 characters if provided".
+	// Claude Code documents the same 500-character cap and does not act on
+	// the field: https://code.claude.com/docs/en/skills
+	minCompatibilityLen = 1
 	maxCompatibilityLen = 500
 
-	// SKILL.md is instructions plus a bit of frontmatter, not a data file.
+	// maxSkillFileBytes is a local guard so a huge SKILL.md is not read
+	// into memory. The Agent Skills spec does not cap file size.
+	// https://agentskills.io/specification#body-content says the body has
+	// "no format restrictions". Keeping SKILL.md under 500 lines is
+	// guidance, not a lint error:
+	// https://agentskills.io/specification#progressive-disclosure
+	// OpenAI plugin upload rejects an empty body (skill_body_empty,
+	// https://developers.openai.com/plugins/deploy/submission-errors).
+	// The spec's own minimal example has no body, so an empty body is
+	// allowed here.
 	maxSkillFileBytes int64 = 1 << 20
 )
 
+// allowedFields is the closed set in the Agent Skills frontmatter table.
+// https://agentskills.io/specification#frontmatter
+// skills-ref rejects every other key. Claude Code loads extra keys
+// (when_to_use, paths, disable-model-invocation, hooks, and others) and
+// ignores keys it does not know, but claude.ai and the Skills API reject
+// them: https://code.claude.com/docs/en/skills
+// Cursor/Grok Build also documents paths, disable-model-invocation, icon,
+// color, and legacy globs (https://cursor.com/docs/skills). Those stay
+// unknown here so a skill that passes lint uses only the spec's fields.
+//
+//	name           required string, minNameLen-maxNameLen
+//	description    required string, non-empty, at most maxDescriptionLen
+//	license        optional string, no spec maximum ("recommend keeping it short")
+//	compatibility  optional string, minCompatibilityLen-maxCompatibilityLen
+//	metadata       optional map of string keys to string values
+//	               https://agentskills.io/specification#metadata-field
+//	allowed-tools  optional space-separated string (experimental)
+//	               https://agentskills.io/specification#allowed-tools-field
+//	               Claude Code also accepts a comma-separated string or a YAML list.
 var allowedFields = map[string]struct{}{
 	"name":          {},
 	"description":   {},
@@ -197,22 +267,29 @@ func validateName(fields map[string]any, dirBase string) []fieldMsg {
 	if !ok {
 		return []fieldMsg{{"name", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
-	// The name that has to match the folder is the trimmed value. Padding
+	// Length and the directory match use the trimmed value. Padding
 	// around an otherwise valid name is not a different name.
+	// https://agentskills.io/specification#name-field
+	// "Must match the parent directory name".
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
+	n := utf8.RuneCountInString(trimmed)
+	if n < minNameLen {
 		return []fieldMsg{{"name", "must be a non-empty string"}}
 	}
 	var msgs []fieldMsg
-	if n := utf8.RuneCountInString(trimmed); n > maxNameLen {
+	if n > maxNameLen {
 		msgs = append(msgs, fieldMsg{"name", fmt.Sprintf("must be at most %d characters (got %d)", maxNameLen, n)})
 	}
+	// https://agentskills.io/specification#name-field
+	// "Must not start or end with a hyphen (`-`)".
+	// "Must not contain consecutive hyphens (`--`)".
 	if strings.HasPrefix(trimmed, "-") || strings.HasSuffix(trimmed, "-") {
 		msgs = append(msgs, fieldMsg{"name", "must not start or end with a hyphen"})
 	}
 	if strings.Contains(trimmed, "--") {
 		msgs = append(msgs, fieldMsg{"name", "must not contain consecutive hyphens"})
 	}
+	// Allowed set from the same section: a-z, 0-9, and "-".
 	if !asciiNameChars(trimmed) {
 		msgs = append(msgs, fieldMsg{"name", "must contain only lowercase letters, digits, and hyphens"})
 	}
@@ -247,16 +324,28 @@ func validateDescription(fields map[string]any) []fieldMsg {
 	if !ok {
 		return []fieldMsg{{"description", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
+	// "Non-empty" (frontmatter table) is the trimmed string. skills-ref
+	// uses the same split: strip() for emptiness, len() for the cap.
 	if strings.TrimSpace(s) == "" {
 		return []fieldMsg{{"description", "must be a non-empty string"}}
 	}
-	// Length is the raw YAML string, in characters, not bytes.
+	// Raw YAML string, in Unicode code points. Not trimmed, not bytes,
+	// not UTF-16 code units. https://agentskills.io/specification#description-field
 	if n := utf8.RuneCountInString(s); n > maxDescriptionLen {
 		return []fieldMsg{{"description", fmt.Sprintf("must be at most %d characters (got %d)", maxDescriptionLen, n)}}
 	}
 	return nil
 }
 
+// validateOptionalString checks license and allowed-tools when present.
+// license has no spec maximum: "We recommend keeping it short"
+// (https://agentskills.io/specification#license-field). A blank value
+// is not a license name or a bundled file reference.
+// allowed-tools is "a space-separated string of tools that are
+// pre-approved to run"
+// (https://agentskills.io/specification#allowed-tools-field). A blank
+// value is not that list. Claude Code also accepts a YAML list; the
+// spec requires a string, so a list is rejected.
 func validateOptionalString(fields map[string]any, key string) []fieldMsg {
 	v, ok := fields[key]
 	if !ok {
@@ -281,15 +370,23 @@ func validateCompatibility(fields map[string]any) []fieldMsg {
 	if !ok {
 		return []fieldMsg{{"compatibility", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
-	if strings.TrimSpace(s) == "" {
-		return []fieldMsg{{"compatibility", "must be a non-empty string"}}
+	// Raw Unicode code points, including spaces. The spec's minimum is
+	// one character, not one non-whitespace character.
+	// https://agentskills.io/specification#compatibility-field
+	// "Must be 1-500 characters if provided".
+	n := utf8.RuneCountInString(s)
+	if n < minCompatibilityLen {
+		return []fieldMsg{{"compatibility", fmt.Sprintf("must be at least %d character (got %d)", minCompatibilityLen, n)}}
 	}
-	if n := utf8.RuneCountInString(s); n > maxCompatibilityLen {
+	if n > maxCompatibilityLen {
 		return []fieldMsg{{"compatibility", fmt.Sprintf("must be at most %d characters (got %d)", maxCompatibilityLen, n)}}
 	}
 	return nil
 }
 
+// validateMetadata checks the optional metadata map.
+// https://agentskills.io/specification#metadata-field
+// "A map from string keys to string values".
 func validateMetadata(fields map[string]any) []fieldMsg {
 	v, ok := fields["metadata"]
 	if !ok {
