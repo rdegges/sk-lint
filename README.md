@@ -104,3 +104,7 @@ Homebrew, Scoop, and Winget are described in `.goreleaser.yaml` and left
 turned off. Each one needs its own repo (a Homebrew tap, a Scoop bucket, and
 a Winget package fork) and a token that can write to it. A version tag
 publishes the GitHub Release and the Linux packages without those.
+
+## License
+
+MIT. See the `LICENSE` file.
