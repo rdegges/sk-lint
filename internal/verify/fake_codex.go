@@ -22,6 +22,9 @@ func fakeHarnessMain(args []string) int {
 	if os.Getenv("SK_LINT_FAKE_CURSOR") == "1" {
 		return RunFakeCursor(args)
 	}
+	if os.Getenv("SK_LINT_FAKE_OPENCODE") == "1" {
+		return RunFakeOpenCode(args)
+	}
 	if os.Getenv("SK_LINT_FAKE_PI") == "1" {
 		return RunFakePi(args)
 	}
