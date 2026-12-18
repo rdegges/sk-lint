@@ -15,6 +15,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("SK_LINT_FAKE_CODEX") == "1" && fakeCodexChild(os.Args[1:]) {
+		os.Exit(verify.RunFakeCodex(os.Args[1:]))
+	}
 	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
 		os.Exit(verify.RunFakeClaude(os.Args[1:]))
 	}
@@ -26,6 +29,19 @@ func TestMain(m *testing.M) {
 		os.Exit(run(args, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
+}
+
+func fakeCodexChild(args []string) bool {
+	if strings.Contains(os.Getenv("CODEX_HOME"), "sk-lint-codex-") {
+		return true
+	}
+	for _, arg := range args {
+		switch arg {
+		case "app-server", "debug", "exec", "login":
+			return true
+		}
+	}
+	return false
 }
 
 func cli(t *testing.T, args ...string) (string, string, int) {
