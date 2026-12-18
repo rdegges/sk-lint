@@ -37,3 +37,28 @@ You can also run it without building a binary:
 ```
 go run . lint path/to/skill
 ```
+
+Print the build version:
+
+```
+./sk-lint --version
+```
+
+A binary you build yourself prints `dev`. Release binaries print the tag,
+commit, and date baked in at build time.
+
+## Releases
+
+Pushing a tag such as `v0.1.0` runs the release workflow. GoReleaser builds
+static binaries for Linux (`amd64` and `arm64`), macOS (`amd64` and `arm64`),
+Windows (`amd64`), and FreeBSD (`amd64` and `arm64`). The GitHub Release gets
+those binaries in archives (`tar.gz` on Unix, `zip` on Windows), a SHA256
+`checksums.txt`, and Linux `.deb` and `.rpm` packages.
+
+You can also run the Release workflow by hand from the Actions tab. A manual
+run builds a snapshot and stops there.
+
+Homebrew, Scoop, and Winget are described in `.goreleaser.yaml` and left
+turned off. Each one needs its own repo (a Homebrew tap, a Scoop bucket, and
+a Winget package fork) and a token that can write to it. A version tag
+publishes the GitHub Release and the Linux packages without those.
