@@ -69,7 +69,8 @@ changelog:
   # git log works in CI snapshots and local checks. Full history is checked out
   # in both workflows. Plain-English commits land in Other changes.
   use: git
-  format: "- {{ .Message }}"
+  # Group headings already add a bullet. The format is the commit text only.
+  format: "{{ .Message }}"
   filters:
     exclude:
       - "(?i)^Merge pull request"
