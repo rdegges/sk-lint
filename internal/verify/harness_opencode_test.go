@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -299,5 +300,43 @@ func TestMatchOpenCodeSkillResolvesSymlinks(t *testing.T) {
 	}
 	if !pathInside(alias, resolved) {
 		t.Fatalf("resolved path %s should stay inside symlink workspace %s", resolved, alias)
+	}
+}
+
+func TestNormalizeOpenCodePathMissingChildInSymlinkedTempDir(t *testing.T) {
+	realRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(realRoot, "home", ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skip("symlinks are unavailable: " + err.Error())
+	}
+	missing := filepath.Join(alias, "home", ".config", "opencode")
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be missing, stat err=%v", missing, err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(realRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := normalizeOpenCodePath(missing)
+	want := filepath.Join(resolvedRoot, "home", ".config", "opencode")
+	if runtime.GOOS == "windows" {
+		if !strings.EqualFold(got, want) {
+			t.Fatalf("normalizeOpenCodePath(%s)=%s want %s", missing, got, want)
+		}
+	} else if got != want {
+		t.Fatalf("normalizeOpenCodePath(%s)=%s want %s", missing, got, want)
+	}
+	if !pathInside(realRoot, missing) {
+		t.Fatalf("missing path %s should stay inside workspace %s", missing, realRoot)
+	}
+	if !pathInside(alias, filepath.Join(resolvedRoot, "home", ".config", "opencode")) {
+		t.Fatalf("resolved missing path should stay inside symlink workspace %s", alias)
+	}
+	outside := filepath.Join(t.TempDir(), "escaped-opencode")
+	if pathInside(realRoot, outside) {
+		t.Fatalf("path %s should stay outside workspace %s", outside, realRoot)
 	}
 }

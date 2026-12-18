@@ -250,9 +250,11 @@ func sameOpenCodePath(a, b string) bool {
 
 // normalizeOpenCodePath turns a path into a comparable absolute form.
 // macOS reports temp dirs as /var/folders/..., which is a symlink to
-// /private/var/folders/.... OpenCode and os.Getwd often return the resolved
-// path, so comparison has to follow those links. If a path cannot be
-// resolved, Abs and Clean still give a stable fallback.
+// /private/var/folders/.... Windows temp dirs can also appear as 8.3 names
+// such as RUNNER~1. OpenCode and os.Getwd often return the resolved path,
+// so comparison has to follow those links. EvalSymlinks fails when the last
+// component does not exist yet, which is normal for OpenCode config/data
+// paths, so the existing prefix is resolved and the missing suffix is kept.
 func normalizeOpenCodePath(path string) string {
 	if path == "" {
 		return ""
@@ -263,11 +265,29 @@ func normalizeOpenCodePath(path string) string {
 	} else {
 		abs = filepath.Clean(abs)
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return abs
+	return evalOpenCodePath(abs)
+}
+
+func evalOpenCodePath(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved
 	}
-	return resolved
+	var missing []string
+	cur := path
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return path
+		}
+		missing = append([]string{filepath.Base(cur)}, missing...)
+		cur = parent
+		resolved, err = filepath.EvalSymlinks(cur)
+		if err == nil {
+			parts := append([]string{resolved}, missing...)
+			return filepath.Join(parts...)
+		}
+	}
 }
 
 func pathInside(root, path string) bool {

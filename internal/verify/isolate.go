@@ -25,6 +25,9 @@ func createIsolatedWorkspace(prefix string) (*isolatedWorkspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	ws := &isolatedWorkspace{
 		Root:      root,
 		Home:      filepath.Join(root, "home"),
