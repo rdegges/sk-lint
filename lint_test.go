@@ -655,13 +655,15 @@ func TestLintDotAndDotDot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := skillDir(t, "dot-skill", basicMD("dot-skill", "Current directory."))
+	// Cleanups run last-in, first-out. Register the restore after skillDir
+	// so the working directory is moved out before TempDir deletes it.
+	// Windows refuses to remove a directory that is still the process cwd.
 	t.Cleanup(func() {
 		if err := os.Chdir(wd); err != nil {
 			t.Error(err)
 		}
 	})
-
-	dir := skillDir(t, "dot-skill", basicMD("dot-skill", "Current directory."))
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
