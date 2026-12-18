@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  static:
+    name: Format and static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Module cache writes need actions:write. This workflow stays at contents:read.
+          cache: false
+
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These Go files are not formatted with gofmt:"
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go mod tidy
+        run: |
+          set -euo pipefail
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The race detector supports windows/amd64, but cgo needs MinGW gcc.
+      # Git's own gcc is not a usable cgo toolchain, so only a real MinGW counts.
+      - name: Locate MinGW for the race detector
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            'C:\msys64\mingw64\bin',
+            'C:\ProgramData\mingw64\mingw64\bin'
+          )
+          foreach ($dir in $candidates) {
+            if (Test-Path (Join-Path $dir 'gcc.exe')) {
+              Add-Content -Path $env:GITHUB_PATH -Value $dir
+              Add-Content -Path $env:GITHUB_ENV -Value 'SK_LINT_RACE=1'
+              Write-Host "Using MinGW at $dir"
+              exit 0
+            }
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value 'SK_LINT_RACE=0'
+          Write-Host "No MinGW gcc found; tests will run without -race"
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          race=0
+          platform="$(go env GOOS)/$(go env GOARCH)"
+          case "$platform" in
+            linux/amd64|linux/arm64|darwin/amd64|darwin/arm64)
+              race=1
+              ;;
+            windows/amd64)
+              if [ "${SK_LINT_RACE:-0}" = "1" ]; then
+                race=1
+              fi
+              ;;
+          esac
+          if [ "$race" = "1" ]; then
+            echo "go test -race ./... ($platform)"
+            go test -race ./...
+          else
+            echo "go test ./... ($platform; race detector unavailable on this runner)"
+            go test ./...
+          fi
+
+  cross:
+    name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {goos: linux, goarch: amd64}
+          - {goos: linux, goarch: arm64}
+          - {goos: darwin, goarch: amd64}
+          - {goos: darwin, goarch: arm64}
+          - {goos: windows, goarch: amd64}
+          # No hosted FreeBSD runner. Compiling the test binary checks that
+          # the tests build for FreeBSD; it does not execute them. A VM
+          # action would be a third-party dependency, and freebsd/arm64 would
+          # still be emulated.
+          - {goos: freebsd, goarch: amd64, compile_tests: true}
+          - {goos: freebsd, goarch: arm64, compile_tests: true}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          ext=""
+          if [ "$GOOS" = "windows" ]; then
+            ext=".exe"
+          fi
+          out="${RUNNER_TEMP}/sk-lint-${GOOS}-${GOARCH}${ext}"
+          go build -o "$out" .
+          if [ "${{ matrix.compile_tests }}" = "true" ]; then
+            go test -c -o "${RUNNER_TEMP}/sk-lint.test-${GOOS}-${GOARCH}" .
+          fi

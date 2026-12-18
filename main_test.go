@@ -54,18 +54,31 @@ func TestCLILintSuccessAndFailure(t *testing.T) {
 }
 
 func TestCLIRelativePath(t *testing.T) {
-	dir := skillDir(t, "rel-skill", basicMD("rel-skill", "Relative path."))
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The skill folder has to live on the same volume as the working
+	// directory. filepath.Rel cannot cross Windows drives, and CI temp
+	// directories are often on a different drive from the checkout.
+	parent, err := os.MkdirTemp(wd, "rel-skill-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(parent); err != nil {
+			t.Error(err)
+		}
+	})
+	dir := filepath.Join(parent, "rel-skill")
+	writeFile(t, filepath.Join(dir, "SKILL.md"), basicMD("rel-skill", "Relative path."))
 	rel, err := filepath.Rel(wd, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stdout, stderr, code := cli(t, "lint", rel)
 	if code != 0 || stderr != "" || stdout != mustAbs(t, dir)+": ok\n" {
-		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		t.Fatalf("code=%d stdout=%q stderr=%q rel=%q", code, stdout, stderr, rel)
 	}
 }
 
