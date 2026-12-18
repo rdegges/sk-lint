@@ -38,7 +38,7 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 ```
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
-harness this build knows about. Today that list is `claude`, `codex`, `opencode`, and `pi`.
+harness this build knows about. Today that list is `claude`, `codex`, `cursor`, `opencode`, and `pi`.
 
 A clean run prints the lint `ok` line and one `ok` line per harness, including
 the harness CLI version when it reports one. Lint problems, harness failures,
@@ -71,6 +71,42 @@ that extra check.
 
 ```
 ./sk-lint verify --harness claude --live path/to/skill
+```
+
+### Cursor / Grok Build (`cursor`)
+
+Install [Grok Build](https://cursor.com/docs/cli/overview) so `grok` is on
+your `PATH`, or install the Cursor Agent CLI so `cursor-agent` is on your
+`PATH`. If the binary lives somewhere else, set `SK_LINT_CURSOR` to that
+path. When both are installed, `sk-lint` prefers `grok` because that CLI can
+list discovered skills locally.
+
+Default Cursor / Grok Build verification does not need a login, an API key,
+or a paid model call. `sk-lint` copies the skill into a temporary workspace
+under `.cursor/skills/`, `.agents/skills/`, and `.grok/skills/`, points
+`HOME`, `CURSOR_CONFIG_DIR`, and `GROK_HOME` at that workspace, and then
+runs the real CLI:
+
+1. `grok --version` or `cursor-agent --version`
+2. If the CLI supports it, `grok --trust inspect --json`, which has to list
+   the staged skill. Untrusted inspect omits project skills, so `--trust` is
+   required for this local check.
+3. The legacy Cursor Agent CLI has no `inspect` command. On that CLI,
+   default verify confirms the binary runs and that `SKILL.md` was staged
+   into the Cursor skill directories. It cannot list loaded skills without a
+   session.
+
+The temporary workspace is deleted when the run finishes. Your real
+`~/.cursor` and `~/.grok` directories are left alone.
+
+`--live` is optional. It starts a short print-mode session and checks that
+the model can see the skill. That path needs a Cursor / Grok Build login,
+`CURSOR_API_KEY`, `GROK_BUILD_API_KEY`, or `XAI_API_KEY`, and it can incur
+usage. Leave it off unless you want that extra check.
+
+```
+./sk-lint verify --harness cursor path/to/skill
+./sk-lint verify --harness cursor --live path/to/skill
 ```
 
 ### OpenAI Codex (`codex`)
@@ -177,6 +213,7 @@ You can also run it without building a binary:
 go run . lint path/to/skill
 go run . verify --harness claude path/to/skill
 go run . verify --harness codex path/to/skill
+go run . verify --harness cursor path/to/skill
 go run . verify --harness opencode path/to/skill
 go run . verify --harness pi path/to/skill
 ```

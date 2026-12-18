@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
 		os.Exit(verify.RunFakeClaude(os.Args[1:]))
 	}
+	if os.Getenv("SK_LINT_FAKE_CURSOR") == "1" {
+		os.Exit(verify.RunFakeCursor(os.Args[1:]))
+	}
 	if os.Getenv("SK_LINT_FAKE_OPENCODE") == "1" {
 		os.Exit(verify.RunFakeOpenCode(os.Args[1:]))
 	}
@@ -285,6 +288,12 @@ func TestVerifyHelpStillWorks(t *testing.T) {
 	}
 }
 
+func useFakeCursor(t *testing.T) {
+	t.Helper()
+	t.Setenv("SK_LINT_CURSOR", os.Args[0])
+	t.Setenv("SK_LINT_FAKE_CURSOR", "1")
+}
+
 func TestCLIVerifyClaudeSuccess(t *testing.T) {
 	useFakeClaude(t)
 	dir := skillDir(t, "cli-verify-skill", basicMD("cli-verify-skill", "CLI verify with fake Claude."))
@@ -296,6 +305,21 @@ func TestCLIVerifyClaudeSuccess(t *testing.T) {
 		t.Fatalf("stdout %q", stdout)
 	}
 	if !strings.Contains(stdout, "claude 2.1.353: ok") {
+		t.Fatalf("missing harness ok: %q", stdout)
+	}
+}
+
+func TestCLIVerifyCursorSuccess(t *testing.T) {
+	useFakeCursor(t)
+	dir := skillDir(t, "cli-verify-cursor", basicMD("cli-verify-cursor", "CLI verify with fake Cursor."))
+	stdout, stderr, code := cli(t, "verify", "--harness", "cursor", dir)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
+		t.Fatalf("stdout %q", stdout)
+	}
+	if !strings.Contains(stdout, "cursor 2.0.25: ok") {
 		t.Fatalf("missing harness ok: %q", stdout)
 	}
 }

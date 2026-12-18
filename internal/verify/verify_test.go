@@ -73,7 +73,7 @@ func TestParseVerifyArgs(t *testing.T) {
 		{name: "repeated", args: []string{"--harness", "claude", "--harness=claude", dir}, wantPath: dir, want: []string{"claude"}},
 		{name: "all", args: []string{"--harness", "all", dir}, wantPath: dir, want: knownHarnessNames()},
 		{name: "live", args: []string{"--harness", "claude", "--live", dir}, wantPath: dir, want: []string{"claude"}, live: true},
-		{name: "unknown", args: []string{"--harness", "cursor", dir}, wantErr: `unknown harness "cursor"`},
+		{name: "unknown", args: []string{"--harness", "nope", dir}, wantErr: `unknown harness "nope"`},
 		{name: "missing harness", args: []string{dir}, wantErr: verifyUsage},
 	}
 	for _, tc := range cases {
