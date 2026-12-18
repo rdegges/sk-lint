@@ -15,11 +15,22 @@ Commands:
   lint <path>   statically check a skill folder
   verify        runtime harness verification (not implemented)
 
+Flags:
+  -h, --help           show this help
+  -version, --version  print the build version
+
 lint exits 0 when the skill folder is valid. Problems and bad usage exit non-zero.
 verify is not implemented yet and exits non-zero.
 `
 
 const verifyUnimplementedMsg = "runtime harness verification is not implemented yet"
+
+// version, commit, and date are overridden with -ldflags on release builds.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -33,6 +44,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usageText)
+		return 0
+	case "-version", "--version":
+		fmt.Fprint(stdout, versionText())
 		return 0
 	case "lint":
 		return runLint(args[1:], stdout, stderr)
@@ -83,4 +97,8 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 
 func isHelp(s string) bool {
 	return s == "-h" || s == "--help" || s == "help"
+}
+
+func versionText() string {
+	return fmt.Sprintf("sk-lint %s\ncommit: %s\ndate: %s\n", version, commit, date)
 }

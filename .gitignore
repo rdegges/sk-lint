@@ -1,0 +1,6 @@
+# GoReleaser writes release artifacts here.
+dist/
+
+# Local `go build -o sk-lint .`
+/sk-lint
+/sk-lint.exe

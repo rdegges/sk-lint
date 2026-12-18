@@ -128,7 +128,46 @@ func TestCLIHelp(t *testing.T) {
 			if !strings.Contains(stdout, "lint <path>") || !strings.Contains(stdout, "verify") {
 				t.Fatalf("help missing commands: %q", stdout)
 			}
+			if !strings.Contains(stdout, "--version") || !strings.Contains(stdout, "-version") {
+				t.Fatalf("help missing version flag: %q", stdout)
+			}
 		})
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	origVersion, origCommit, origDate := version, commit, date
+	t.Cleanup(func() {
+		version, commit, date = origVersion, origCommit, origDate
+	})
+
+	version, commit, date = "dev", "none", "unknown"
+	for _, args := range [][]string{{"--version"}, {"-version"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stdout, stderr, code := cli(t, args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			if stdout != "sk-lint dev\ncommit: none\ndate: unknown\n" {
+				t.Fatalf("stdout %q", stdout)
+			}
+		})
+	}
+
+	version, commit, date = "1.2.3", "abc123", "2026-12-18T00:00:00Z"
+	stdout, stderr, code := cli(t, "--version")
+	if code != 0 || stderr != "" || stdout != "sk-lint 1.2.3\ncommit: abc123\ndate: 2026-12-18T00:00:00Z\n" {
+		t.Fatalf("injected code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	// The re-exec path uses the values linked into the test binary.
+	stdout, stderr, code = runBin(t, "--version")
+	if code != 0 || stderr != "" || stdout != "sk-lint dev\ncommit: none\ndate: unknown\n" {
+		t.Fatalf("subprocess code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, stderr, code = runBin(t, "-version")
+	if code != 0 || stderr != "" || stdout != "sk-lint dev\ncommit: none\ndate: unknown\n" {
+		t.Fatalf("subprocess -version code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
