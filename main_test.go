@@ -1,0 +1,203 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("SK_LINT_HELPER") == "1" {
+		args := os.Args[1:]
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		os.Exit(run(args, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+func cli(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	return stdout.String(), stderr.String(), code
+}
+
+func TestCLILintSuccessAndFailure(t *testing.T) {
+	dir := skillDir(t, "cli-skill", basicMD("cli-skill", "Works from the CLI."))
+	stdout, stderr, code := cli(t, "lint", dir)
+	if code != 0 || stderr != "" || stdout != mustAbs(t, dir)+": ok\n" {
+		t.Fatalf("success code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	bad := skillDir(t, "bad-skill", "nope\n")
+	stdout, stderr, code = cli(t, "lint", bad)
+	if code != 1 || stdout != "" {
+		t.Fatalf("failure code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "missing YAML frontmatter") || !strings.Contains(stderr, "SKILL.md") {
+		t.Fatalf("stderr %q", stderr)
+	}
+	if strings.Contains(stderr, ": ok\n") {
+		t.Fatalf("failure printed ok: %q", stderr)
+	}
+
+	// The CLI prints the same text the library returns.
+	if stderr != texts(lint(bad)) {
+		t.Fatalf("cli stderr:\n%s\nlint:\n%s", stderr, texts(lint(bad)))
+	}
+}
+
+func TestCLIRelativePath(t *testing.T) {
+	dir := skillDir(t, "rel-skill", basicMD("rel-skill", "Relative path."))
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := cli(t, "lint", rel)
+	if code != 0 || stderr != "" || stdout != mustAbs(t, dir)+": ok\n" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestCLIUsage(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "no args", args: nil, want: "Usage:"},
+		{name: "unknown", args: []string{"nope"}, want: "unknown command \"nope\""},
+		{name: "lint missing", args: []string{"lint"}, want: "usage: sk-lint lint <path>"},
+		{name: "lint extra", args: []string{"lint", "a", "b"}, want: "usage: sk-lint lint <path>"},
+		{name: "lint flag", args: []string{"lint", "--json"}, want: "usage: sk-lint lint <path>"},
+		{name: "lint blank", args: []string{"lint", "   "}, want: "usage: sk-lint lint <path>"},
+		{name: "lint dash", args: []string{"lint", "-"}, want: "usage: sk-lint lint <path>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cli(t, tc.args...)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			if strings.Contains(stderr, ": ok") || strings.Contains(stderr, "path does not exist") {
+				t.Fatalf("usage treated as a lint: %q", stderr)
+			}
+		})
+	}
+}
+
+func TestCLIHelp(t *testing.T) {
+	cases := [][]string{
+		{"--help"},
+		{"-h"},
+		{"help"},
+		{"lint", "--help"},
+		{"lint", "-h"},
+		{"verify", "--help"},
+		{"verify", "-h"},
+	}
+	for _, args := range cases {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stdout, stderr, code := cli(t, args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			if !strings.Contains(stdout, "lint <path>") || !strings.Contains(stdout, "verify") {
+				t.Fatalf("help missing commands: %q", stdout)
+			}
+		})
+	}
+}
+
+func TestVerifyDoesNotFakeResults(t *testing.T) {
+	dir := skillDir(t, "verify-skill", basicMD("verify-skill", "Should not be verified."))
+	sets := [][]string{
+		{"verify"},
+		{"verify", dir},
+		{"verify", filepath.Join(t.TempDir(), "missing")},
+		{"verify", "--bogus"},
+		{"verify", dir, "extra"},
+	}
+	for _, args := range sets {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stdout, stderr, code := cli(t, args...)
+			if code != 1 || stdout != "" || stderr != verifyUnimplementedMsg+"\n" {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			for _, banned := range []string{"passed", "failed", ": ok", "valid"} {
+				if strings.Contains(stderr, banned) {
+					t.Fatalf("verify output looks like a result (%q): %q", banned, stderr)
+				}
+			}
+		})
+	}
+}
+
+func TestCLICombinedOutput(t *testing.T) {
+	dir := skillDir(t, "my-skill", "---\nname: Bad_Name\ndescription: \"   \"\nextra: 1\n---\n")
+	stdout, stderr, code := cli(t, "lint", dir)
+	if code != 1 || stdout != "" {
+		t.Fatalf("code=%d stdout=%q", code, stdout)
+	}
+	if stderr != texts(lint(dir)) {
+		t.Fatalf("stderr:\n%s", stderr)
+	}
+}
+
+func runBin(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], append([]string{"--"}, args...)...)
+	cmd.Env = append(os.Environ(), "SK_LINT_HELPER=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return stdout.String(), stderr.String(), 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return stdout.String(), stderr.String(), ee.ExitCode()
+	}
+	t.Fatal(err)
+	return "", "", -1
+}
+
+func TestSubprocessExitCodes(t *testing.T) {
+	dir := skillDir(t, "proc-skill", basicMD("proc-skill", "Process exit codes."))
+	stdout, stderr, code := runBin(t, "lint", dir)
+	if code != 0 || stderr != "" || stdout != mustAbs(t, dir)+": ok\n" {
+		t.Fatalf("lint ok code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	bad := skillDir(t, "proc-bad", "")
+	stdout, stderr, code = runBin(t, "lint", bad)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "missing YAML frontmatter") {
+		t.Fatalf("lint bad code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runBin(t, "verify", dir)
+	if code != 1 || stdout != "" || stderr != verifyUnimplementedMsg+"\n" {
+		t.Fatalf("verify code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runBin(t)
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "Usage:") {
+		t.Fatalf("usage code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runBin(t, "lint", filepath.Join(t.TempDir(), "missing"))
+	if code != 1 || !strings.Contains(stderr, "path does not exist") {
+		t.Fatalf("missing code=%d stderr=%q", code, stderr)
+	}
+}
