@@ -42,10 +42,10 @@ type claudeHarness struct{}
 
 func (claudeHarness) Name() string { return claudeHarnessName }
 
-func (claudeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
+func (claudeHarness) Verify(skillDir string, opt verifyOpts) (result verifyResult) {
 	bin, err := lookClaude()
 	if err != nil {
-		return failResult(claudeHarnessName, "", err.Error())
+		return notInstalledResult(claudeHarnessName, err.Error())
 	}
 
 	ws, err := createIsolatedWorkspace("sk-lint-claude-")
@@ -53,6 +53,7 @@ func (claudeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failResult(claudeHarnessName, "", "cannot create isolated workspace: "+err.Error())
 	}
 	defer ws.Close()
+	defer func() { result.Notes = ws.notes }()
 
 	env := isolatedEnv(ws, map[string]string{
 		"CLAUDE_CONFIG_DIR":                         ws.ConfigDir,
@@ -97,7 +98,7 @@ func (claudeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	if len(findings) > 0 {
 		return failFindings(claudeHarnessName, version, findings)
 	}
-	return verifyResult{Harness: claudeHarnessName, Passed: true, Version: version}
+	return verifyResult{Harness: claudeHarnessName, Status: statusLoaded, Version: version}
 }
 
 // rewriteClaudeFindings points diagnostics at the original skill instead of
@@ -200,10 +201,10 @@ func stageClaudeSkill(ws *isolatedWorkspace, skillDir, folder string) (claudeSta
 	skillsDir := filepath.Join(ws.WorkDir, "skills")
 	pluginSkill := filepath.Join(pluginDir, "skills", folder)
 	projectSkills := filepath.Join(skillsDir, folder)
-	if err := copyDir(skillDir, pluginSkill); err != nil {
+	if err := ws.stageSkill(skillDir, pluginSkill); err != nil {
 		return claudeStage{}, err
 	}
-	if err := copyDir(skillDir, projectSkills); err != nil {
+	if err := ws.stageSkill(skillDir, projectSkills); err != nil {
 		return claudeStage{}, err
 	}
 	manifestDir := filepath.Join(pluginDir, ".claude-plugin")
@@ -282,21 +283,25 @@ func discoverClaudeSkill(bin string, ws *isolatedWorkspace, env []string, plugin
 	return nil
 }
 
+// claudeDetailsListsSkill looks for the skill in the component inventory,
+// which Claude Code prints as `Skills (2)  first-skill, second-skill`. The
+// rest of the output is ignored: it repeats the plugin name, and that name
+// contains words such as "lint" and "verify" that are also valid skill names.
 func claudeDetailsListsSkill(out, folder string) bool {
-	if strings.Contains(out, "Skills (0)") {
-		return false
-	}
 	for _, line := range strings.Split(out, "\n") {
-		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "Skills (") && strings.Contains(trim, folder) {
-			return true
+		inventory, ok := strings.CutPrefix(strings.TrimSpace(line), "Skills (")
+		if !ok {
+			continue
 		}
-		fields := strings.Fields(trim)
-		if len(fields) > 0 && fields[0] == folder {
-			return true
+		_, names, _ := strings.Cut(inventory, ")")
+		for _, name := range strings.Split(names, ",") {
+			name = strings.TrimSpace(name)
+			if name == folder || name == claudePluginName+":"+folder {
+				return true
+			}
 		}
 	}
-	return strings.Contains(out, folder)
+	return false
 }
 
 func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDir, folder string) []lint.Diagnostic {
@@ -309,7 +314,7 @@ func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDi
 	if !loggedIn && !hasKey {
 		return []lint.Diagnostic{{Msg: "--live needs a Claude Code login or ANTHROPIC_API_KEY. Default verify does not start a model session"}}
 	}
-	prompt := "List the skills you can use. Reply with only the skill names, one per line."
+	prompt := "List the skills you can use. Reply with only the full skill names, one per line. Keep any plugin prefix, as in plugin-name:skill-name."
 	out, errOut, code, err := runClaude(bin, ws, env,
 		"--plugin-dir", pluginDir,
 		"-p",
@@ -328,9 +333,10 @@ func liveClaudeSession(bin string, ws *isolatedWorkspace, env []string, pluginDi
 		}
 		return []lint.Diagnostic{{Msg: msg}}
 	}
-	if !strings.Contains(strings.ToLower(combined), strings.ToLower(folder)) &&
-		!strings.Contains(strings.ToLower(combined), strings.ToLower(claudePluginName+":"+folder)) {
-		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Claude Code session did not mention skill %q", folder)}}
+	// Claude Code ships its own skills, so an unprefixed name in the reply is
+	// not proof that the staged skill loaded.
+	if !liveReplyListsSkill(out, claudePluginName+":"+folder) {
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Claude Code session did not list skill %q", claudePluginName+":"+folder)}}
 	}
 	return nil
 }

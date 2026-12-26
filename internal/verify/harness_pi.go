@@ -69,10 +69,10 @@ func init() {
 
 func (piHarness) Name() string { return piHarnessName }
 
-func (piHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
+func (piHarness) Verify(skillDir string, opt verifyOpts) (result verifyResult) {
 	bin, err := lookPi()
 	if err != nil {
-		return failResult(piHarnessName, "", err.Error())
+		return notInstalledResult(piHarnessName, err.Error())
 	}
 
 	ws, err := createIsolatedWorkspace("sk-lint-pi-")
@@ -80,6 +80,7 @@ func (piHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failResult(piHarnessName, "", "cannot create isolated workspace: "+err.Error())
 	}
 	defer ws.Close()
+	defer func() { result.Notes = ws.notes }()
 
 	env := isolatedEnv(ws, map[string]string{
 		"PI_CODING_AGENT_DIR":         ws.ConfigDir,
@@ -127,7 +128,7 @@ func (piHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	if len(findings) > 0 {
 		return failFindings(piHarnessName, version, findings)
 	}
-	return verifyResult{Harness: piHarnessName, Passed: true, Version: version}
+	return verifyResult{Harness: piHarnessName, Status: statusLoaded, Version: version}
 }
 
 type piStage struct {
@@ -209,7 +210,7 @@ func stagePiSkill(ws *isolatedWorkspace, skillDir, folder string) (piStage, erro
 		filepath.Join(ws.WorkDir, ".agents", "skills", folder),
 	}
 	for _, dest := range destinations {
-		if err := copyDir(skillDir, dest); err != nil {
+		if err := ws.stageSkill(skillDir, dest); err != nil {
 			return piStage{}, err
 		}
 	}
@@ -434,9 +435,8 @@ func livePiSession(bin string, ws *isolatedWorkspace, env []string, flags piFlag
 		}
 		return []lint.Diagnostic{{Msg: msg}}
 	}
-	if !strings.Contains(strings.ToLower(combined), strings.ToLower(folder)) &&
-		!strings.Contains(strings.ToLower(combined), strings.ToLower("skill:"+folder)) {
-		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Pi session did not mention skill %q", folder)}}
+	if !liveReplyListsSkill(stdout, folder, "skill:"+folder) {
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Pi session did not list skill %q", folder)}}
 	}
 	return nil
 }

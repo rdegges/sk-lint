@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,14 +21,56 @@ type verifyOpts struct {
 	live bool
 }
 
+// verifyRequest is a parsed `sk-lint verify` command line.
+type verifyRequest struct {
+	path     string
+	names    []string
+	opt      verifyOpts
+	named    map[string]bool // passed to --harness by name, not through "all"
+	required map[string]bool // passed to --require, with "all" expanded
+}
+
+// fails reports whether a harness status makes the whole run exit non-zero.
+// A harness that --harness all merely looked for may be absent. One the user
+// named may not, and one passed to --require has to be loaded.
+func (r verifyRequest) fails(result verifyResult) bool {
+	switch result.Status {
+	case statusLoaded:
+		return false
+	case statusNotInstalled:
+		return r.named[result.Harness] || r.required[result.Harness]
+	case statusNotVerified:
+		return r.required[result.Harness]
+	default:
+		return true
+	}
+}
+
+// harnessStatus is what one harness run established about the skill.
+type harnessStatus string
+
+const (
+	// statusLoaded means the harness itself reported the skill.
+	statusLoaded harnessStatus = "loaded"
+	// statusFailed means the harness did not accept the skill, or a check
+	// that should have worked broke.
+	statusFailed harnessStatus = "failed"
+	// statusNotVerified means the harness ran but offers no way to ask
+	// whether the skill loaded.
+	statusNotVerified harnessStatus = "not verified"
+	// statusNotInstalled means the harness CLI was not found.
+	statusNotInstalled harnessStatus = "not installed"
+)
+
 // verifyResult is one harness run. Findings are printed the same way lint
 // diagnostics are printed. Version is the harness CLI version when the
-// binary reports one.
+// binary reports one. Notes never change the status.
 type verifyResult struct {
 	Harness  string
-	Passed   bool
+	Status   harnessStatus
 	Version  string
 	Findings []lint.Diagnostic
+	Notes    []lint.Diagnostic
 }
 
 // harness is one live coding-agent checker. Adding Cursor, Codex, OpenCode,
@@ -70,20 +114,20 @@ func lookupHarness(name string) (harness, bool) {
 // Run executes Layer 2 verification for the arguments after `sk-lint verify`.
 // Help handling stays in main so the top-level usage text is printed there.
 func Run(args []string, stdout, stderr io.Writer) int {
-	path, names, opt, errMsg := parseVerifyArgs(args)
+	req, errMsg := parseVerifyArgs(args)
 	if errMsg != "" {
 		fmt.Fprintln(stderr, errMsg)
 		return 2
 	}
 
-	abs, err := filepath.Abs(path)
+	abs, err := filepath.Abs(req.path)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s: cannot read path: %s\n", path, err)
+		fmt.Fprintf(stderr, "%s: cannot read path: %s\n", req.path, err)
 		return 1
 	}
 
 	failed := false
-	diags := lint.Lint(path)
+	diags := lint.Lint(req.path)
 	if len(diags) == 0 {
 		fmt.Fprintf(stdout, "%s: ok\n", abs)
 	} else {
@@ -99,16 +143,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	for _, name := range names {
+	for _, name := range req.names {
 		h, ok := lookupHarness(name)
 		if !ok {
-			fmt.Fprintf(stderr, "unknown harness %q\nknown harnesses: %s\n", name, strings.Join(knownHarnessNames(), ", "))
+			fmt.Fprintln(stderr, unknownHarness(name))
 			return 2
 		}
-		result := h.Verify(abs, opt)
-		printVerifyResult(stdout, stderr, result)
-		if !result.Passed {
+		result := h.Verify(abs, req.opt)
+		if req.fails(result) {
 			failed = true
+			printVerifyResult(stderr, result, req.required[name])
+		} else {
+			printVerifyResult(stdout, result, false)
 		}
 	}
 	if failed {
@@ -126,62 +172,109 @@ func pathMissing(diags []lint.Diagnostic) bool {
 	return false
 }
 
-func printVerifyResult(stdout, stderr io.Writer, result verifyResult) {
+func printVerifyResult(w io.Writer, result verifyResult, required bool) {
 	label := result.Harness
 	if result.Version != "" {
 		label = result.Harness + " " + result.Version
 	}
-	if result.Passed && len(result.Findings) == 0 {
-		fmt.Fprintf(stdout, "%s: ok\n", label)
-		return
-	}
-	if result.Passed {
-		fmt.Fprintf(stdout, "%s: ok\n", label)
-	} else {
-		fmt.Fprintf(stderr, "%s: failed\n", label)
+	fmt.Fprintf(w, "%s: %s\n", label, result.Status)
+	if required {
+		fmt.Fprintf(w, "--require needs %s to be loaded\n", result.Harness)
 	}
 	for _, d := range result.Findings {
-		fmt.Fprintln(stderr, d.String())
+		fmt.Fprintln(w, d.String())
+	}
+	for _, d := range result.Notes {
+		fmt.Fprintf(w, "note: %s\n", d.String())
 	}
 }
 
-func parseVerifyArgs(args []string) (path string, names []string, opt verifyOpts, errMsg string) {
-	var raw []string
+func parseVerifyArgs(args []string) (verifyRequest, string) {
+	var req verifyRequest
+	var harnesses, required []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		flag, value, hasValue := strings.Cut(arg, "=")
 		switch {
 		case arg == "--live":
-			opt.live = true
-		case arg == "--harness":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", nil, opt, verifyUsage
+			req.opt.live = true
+		case flag == "--harness" || flag == "--require":
+			if !hasValue {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return verifyRequest{}, missingValue(flag)
+				}
+				i++
+				value = args[i]
 			}
-			i++
-			raw = append(raw, splitHarnessList(args[i])...)
-		case strings.HasPrefix(arg, "--harness="):
-			value := strings.TrimPrefix(arg, "--harness=")
-			if strings.TrimSpace(value) == "" {
-				return "", nil, opt, verifyUsage
+			list := splitHarnessList(value)
+			if len(list) == 0 {
+				return verifyRequest{}, missingValue(flag)
 			}
-			raw = append(raw, splitHarnessList(value)...)
+			if flag == "--harness" {
+				harnesses = append(harnesses, list...)
+			} else {
+				required = append(required, list...)
+			}
 		case arg == "-h" || arg == "--help" || arg == "help":
-			return "", nil, opt, verifyUsage
+			return verifyRequest{}, verifyUsage
 		case strings.HasPrefix(arg, "-"):
-			return "", nil, opt, fmt.Sprintf("unknown verify flag %q\n%s", arg, verifyUsage)
+			return verifyRequest{}, fmt.Sprintf("unknown verify flag %q\n%s", arg, verifyUsage)
 		case strings.TrimSpace(arg) == "":
-			return "", nil, opt, verifyUsage
+			return verifyRequest{}, verifyUsage
 		default:
-			if path != "" {
-				return "", nil, opt, verifyUsage
+			if req.path != "" {
+				return verifyRequest{}, verifyUsage
 			}
-			path = arg
+			req.path = arg
 		}
 	}
-	if path == "" || len(raw) == 0 {
-		return "", nil, opt, verifyUsage
+	if req.path == "" || len(harnesses) == 0 {
+		return verifyRequest{}, verifyUsage
 	}
-	names, errMsg = resolveHarnessNames(raw)
-	return path, names, opt, errMsg
+	var errMsg string
+	if req.names, errMsg = resolveHarnessNames(harnesses); errMsg != "" {
+		return verifyRequest{}, errMsg
+	}
+	req.named = map[string]bool{}
+	for _, name := range harnesses {
+		if name != "all" {
+			req.named[name] = true
+		}
+	}
+	if req.required, errMsg = resolveRequired(required, req.names); errMsg != "" {
+		return verifyRequest{}, errMsg
+	}
+	return req, ""
+}
+
+func missingValue(flag string) string {
+	return fmt.Sprintf("%s needs a harness name or all\n%s", flag, verifyUsage)
+}
+
+// resolveRequired expands "all" to the harnesses this run was asked for, not
+// to every harness sk-lint knows.
+func resolveRequired(raw, requested []string) (map[string]bool, string) {
+	required := map[string]bool{}
+	for _, name := range raw {
+		if name == "all" {
+			for _, r := range requested {
+				required[r] = true
+			}
+			continue
+		}
+		if _, ok := lookupHarness(name); !ok {
+			return nil, unknownHarness(name)
+		}
+		if !slices.Contains(requested, name) {
+			return nil, fmt.Sprintf("--require %s needs --harness %s or --harness all", name, name)
+		}
+		required[name] = true
+	}
+	return required, ""
+}
+
+func unknownHarness(name string) string {
+	return fmt.Sprintf("unknown harness %q\nknown harnesses: %s", name, strings.Join(knownHarnessNames(), ", "))
 }
 
 func splitHarnessList(value string) []string {
@@ -214,7 +307,7 @@ func resolveHarnessNames(raw []string) ([]string, string) {
 			continue
 		}
 		if _, ok := lookupHarness(name); !ok {
-			return nil, fmt.Sprintf("unknown harness %q\nknown harnesses: %s", name, strings.Join(knownHarnessNames(), ", "))
+			return nil, unknownHarness(name)
 		}
 		add(name)
 	}
@@ -224,10 +317,18 @@ func resolveHarnessNames(raw []string) ([]string, string) {
 	return names, ""
 }
 
+func notInstalledResult(name, msg string) verifyResult {
+	return verifyResult{
+		Harness:  name,
+		Status:   statusNotInstalled,
+		Findings: []lint.Diagnostic{{Msg: msg}},
+	}
+}
+
 func failResult(name, version, msg string) verifyResult {
 	return verifyResult{
 		Harness:  name,
-		Passed:   false,
+		Status:   statusFailed,
 		Version:  version,
 		Findings: []lint.Diagnostic{{Msg: msg}},
 	}
@@ -239,10 +340,27 @@ func failFindings(name, version string, findings []lint.Diagnostic) verifyResult
 	}
 	return verifyResult{
 		Harness:  name,
-		Passed:   false,
+		Status:   statusFailed,
 		Version:  version,
 		Findings: findings,
 	}
+}
+
+// liveListMarker matches the bullet or number a model may put before a name.
+var liveListMarker = regexp.MustCompile(`^(?:[-*+•]|\d+[.)])\s+`)
+
+// liveReplyListsSkill reports whether a line of a model's reply is exactly one
+// of ids, ignoring list markers and Markdown quoting. The prompt asks for one
+// name per line. Searching the whole reply would match a skill named "lint"
+// inside some other skill's name, or a skill named "skills" in a sentence.
+func liveReplyListsSkill(reply string, ids ...string) bool {
+	for _, line := range strings.Split(reply, "\n") {
+		line = liveListMarker.ReplaceAllString(strings.TrimSpace(line), "")
+		if slices.Contains(ids, strings.Trim(line, " \t\"'`*")) {
+			return true
+		}
+	}
+	return false
 }
 
 func skillFolderName(skillDir string) string {

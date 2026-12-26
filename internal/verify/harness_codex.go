@@ -46,10 +46,10 @@ type codexHarness struct{}
 
 func (codexHarness) Name() string { return codexHarnessName }
 
-func (codexHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
+func (codexHarness) Verify(skillDir string, opt verifyOpts) (result verifyResult) {
 	bin, err := lookCodex()
 	if err != nil {
-		return failResult(codexHarnessName, "", err.Error())
+		return notInstalledResult(codexHarnessName, err.Error())
 	}
 
 	ws, err := createIsolatedWorkspace("sk-lint-codex-")
@@ -57,6 +57,7 @@ func (codexHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failResult(codexHarnessName, "", "cannot create isolated workspace: "+err.Error())
 	}
 	defer ws.Close()
+	defer func() { result.Notes = ws.notes }()
 
 	if err := writeCodexHomeConfig(ws.ConfigDir); err != nil {
 		return failResult(codexHarnessName, "", "cannot prepare isolated Codex home: "+err.Error())
@@ -129,7 +130,7 @@ func (codexHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	if len(findings) > 0 {
 		return failFindings(codexHarnessName, version, findings)
 	}
-	return verifyResult{Harness: codexHarnessName, Passed: true, Version: version}
+	return verifyResult{Harness: codexHarnessName, Status: statusLoaded, Version: version}
 }
 
 type codexStage struct {
@@ -177,7 +178,7 @@ func writeCodexHomeConfig(codexHome string) error {
 
 func stageCodexSkill(ws *isolatedWorkspace, skillDir, folder string) (codexStage, error) {
 	dest := filepath.Join(ws.WorkDir, ".agents", "skills", folder)
-	if err := copyDir(skillDir, dest); err != nil {
+	if err := ws.stageSkill(skillDir, dest); err != nil {
 		return codexStage{}, err
 	}
 	return codexStage{
@@ -561,8 +562,8 @@ func liveCodexSession(bin string, ws *isolatedWorkspace, env []string, folder st
 		}
 		return []lint.Diagnostic{{Msg: msg}}
 	}
-	if !strings.Contains(strings.ToLower(combined), strings.ToLower(folder)) {
-		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Codex session did not mention skill %q", folder)}}
+	if !liveReplyListsSkill(out, folder) {
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Codex session did not list skill %q", folder)}}
 	}
 	return nil
 }

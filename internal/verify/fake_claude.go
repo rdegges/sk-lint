@@ -260,6 +260,9 @@ func fakeClaudeDetails(pluginDir string, args []string) int {
 		return 1
 	}
 	skills := findFakeSkills(pluginDir)
+	if os.Getenv("SK_LINT_FAKE_CLAUDE_DETAILS") == "other" {
+		skills = []fakeSkill{{name: "other-skill"}}
+	}
 	fmt.Fprintf(os.Stdout, "sk-lint-verify 0.0.0\n")
 	fmt.Fprintf(os.Stdout, "Component inventory\n")
 	if len(skills) == 0 {
@@ -270,7 +273,7 @@ func fakeClaudeDetails(pluginDir string, args []string) int {
 	for i, skill := range skills {
 		names[i] = skill.name
 	}
-	fmt.Fprintf(os.Stdout, "  Skills (%d)  %s\n", len(skills), strings.Join(names, " "))
+	fmt.Fprintf(os.Stdout, "  Skills (%d)  %s\n", len(skills), strings.Join(names, ", "))
 	_ = args
 	return 0
 }
@@ -280,9 +283,13 @@ func fakeClaudeLive(pluginDir string) int {
 		fmt.Fprintln(os.Stderr, "not logged in")
 		return 1
 	}
+	if reply := os.Getenv("SK_LINT_FAKE_CLAUDE_REPLY"); reply != "" {
+		fmt.Fprintln(os.Stdout, reply)
+		return 0
+	}
 	skills := findFakeSkills(pluginDir)
 	for _, skill := range skills {
-		fmt.Fprintln(os.Stdout, skill.name)
+		fmt.Fprintln(os.Stdout, claudePluginName+":"+skill.name)
 	}
 	return 0
 }

@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release workflow calls this one, so a tag has to pass the same checks.
+  workflow_call:
 
 permissions:
   contents: read
@@ -130,7 +132,7 @@ jobs:
           - {goos: darwin, goarch: amd64}
           - {goos: darwin, goarch: arm64}
           - {goos: windows, goarch: amd64}
-          # No hosted FreeBSD runner. Compiling the test binary checks that
+          # No hosted FreeBSD runner. Compiling the test binaries checks that
           # the tests build for FreeBSD; it does not execute them. A VM
           # action would be a third-party dependency, and freebsd/arm64 would
           # still be emulated.
@@ -162,7 +164,10 @@ jobs:
           out="${RUNNER_TEMP}/sk-lint-${GOOS}-${GOARCH}${ext}"
           go build -o "$out" .
           if [ "${{ matrix.compile_tests }}" = "true" ]; then
-            go test -c -o "${RUNNER_TEMP}/sk-lint.test-${GOOS}-${GOARCH}" .
+            # With several packages, -o has to name a directory.
+            tests="${RUNNER_TEMP}/tests-${GOOS}-${GOARCH}"
+            mkdir -p "$tests"
+            go test -c -o "$tests" ./...
           fi
 
   goreleaser:

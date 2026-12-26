@@ -17,17 +17,17 @@ func useFakeCursor(t *testing.T) {
 
 func TestParseVerifyArgsCursor(t *testing.T) {
 	dir := "skill"
-	path, names, opt, errMsg := parseVerifyArgs([]string{"--harness", "cursor", dir})
-	if errMsg != "" || path != dir || strings.Join(names, ",") != "cursor" || opt.live {
-		t.Fatalf("path=%q names=%v live=%v err=%q", path, names, opt.live, errMsg)
+	req, errMsg := parseVerifyArgs([]string{"--harness", "cursor", dir})
+	if errMsg != "" || req.path != dir || strings.Join(req.names, ",") != "cursor" || req.opt.live {
+		t.Fatalf("req=%+v err=%q", req, errMsg)
 	}
-	_, names, _, errMsg = parseVerifyArgs([]string{"--harness", "all", dir})
+	req, errMsg = parseVerifyArgs([]string{"--harness", "all", dir})
 	if errMsg != "" {
 		t.Fatalf("all err %q", errMsg)
 	}
-	joined := strings.Join(names, ",")
+	joined := strings.Join(req.names, ",")
 	if !strings.Contains(joined, "claude") || !strings.Contains(joined, "cursor") {
-		t.Fatalf("all names=%v", names)
+		t.Fatalf("all names=%v", req.names)
 	}
 }
 
@@ -60,8 +60,8 @@ func TestVerifyCursorSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "cursor 2.0.25: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "cursor 2.0.25: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 
@@ -101,8 +101,8 @@ func TestVerifyCursorAgentWithoutInspect(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "cursor 2026.12.15-99da7c2: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "cursor 2026.12.15-99da7c2: not verified") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 
 	missing := filepath.Join(t.TempDir(), "no-manifest")
@@ -112,6 +112,27 @@ func TestVerifyCursorAgentWithoutInspect(t *testing.T) {
 	_, stderr, code = runVerify(t, "--harness", "cursor", missing)
 	if code != 1 || !strings.Contains(stderr, "missing SKILL.md") {
 		t.Fatalf("missing manifest code=%d stderr=%q", code, stderr)
+	}
+}
+
+// The staged copy existing on disk used to count as a pass here.
+func TestVerifyCursorWithoutInspectIsNotVerified(t *testing.T) {
+	useFakeCursor(t)
+	t.Setenv("SK_LINT_FAKE_CURSOR_NO_INSPECT", "1")
+	dir := skillDir(t, "legacy", basicMD("legacy", "This CLI cannot list skills."))
+	stdout, stderr, code := runVerify(t, "--harness", "cursor", dir)
+	if code != 0 || stderr != "" || strings.Contains(stdout, "loaded") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "cursor 2026.12.15-99da7c2: not verified\n") || !strings.Contains(stdout, "cannot tell whether it loads skill") {
+		t.Fatalf("stdout %q", stdout)
+	}
+
+	// A live session that lists the skill does prove it loaded.
+	t.Setenv("SK_LINT_FAKE_CURSOR_AUTH", "1")
+	stdout, stderr, code = runVerify(t, "--harness", "cursor", "--live", "--require", "cursor", dir)
+	if code != 0 || !strings.Contains(stdout, "cursor 2026.12.15-99da7c2: loaded\n") {
+		t.Fatalf("live: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
@@ -223,7 +244,7 @@ func TestVerifyCursorLiveSuccess(t *testing.T) {
 	t.Setenv("SK_LINT_FAKE_CURSOR_AUTH", "1")
 	dir := skillDir(t, "live-ok", basicMD("live-ok", "Live check with fake auth."))
 	stdout, stderr, code := runVerify(t, "--harness", "cursor", "--live", dir)
-	if code != 0 || stderr != "" || !strings.Contains(stdout, "cursor 2.0.25: ok") {
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "cursor 2.0.25: loaded") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -241,7 +262,8 @@ func TestCursorRealCLI(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("valid skill code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "cursor ") || !strings.Contains(stdout, ": ok") {
+	// cursor-agent has no inspect command and cannot report more than this.
+	if !strings.Contains(stdout, "cursor ") || (!strings.Contains(stdout, ": loaded") && !strings.Contains(stdout, ": not verified")) {
 		t.Fatalf("stdout %q", stdout)
 	}
 
