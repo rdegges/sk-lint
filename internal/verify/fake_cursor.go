@@ -44,10 +44,6 @@ func RunFakeCursor(args []string) int {
 		fmt.Fprintln(os.Stdout, "grok 2.0.25 (fake)")
 		return 0
 	}
-	if len(args) >= 1 && (args[0] == "about") {
-		fmt.Fprintln(os.Stdout, `{"cliVersion":"2026.12.15-99da7c2"}`)
-		return 0
-	}
 	if len(args) >= 1 && (args[0] == "whoami" || args[0] == "status") {
 		if fakeCursorAuthed() {
 			fmt.Fprintln(os.Stdout, `{"status":"authenticated","isAuthenticated":true}`)

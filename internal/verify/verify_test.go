@@ -78,7 +78,7 @@ func TestParseVerifyArgs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path, names, opt, errMsg := parseVerifyArgs(tc.args)
+			req, errMsg := parseVerifyArgs(tc.args)
 			if tc.wantErr != "" {
 				if !strings.Contains(errMsg, tc.wantErr) {
 					t.Fatalf("errMsg=%q want %q", errMsg, tc.wantErr)
@@ -88,14 +88,14 @@ func TestParseVerifyArgs(t *testing.T) {
 			if errMsg != "" {
 				t.Fatalf("unexpected err %q", errMsg)
 			}
-			if path != tc.wantPath {
-				t.Fatalf("path=%q want %q", path, tc.wantPath)
+			if req.path != tc.wantPath {
+				t.Fatalf("path=%q want %q", req.path, tc.wantPath)
 			}
-			if strings.Join(names, ",") != strings.Join(tc.want, ",") {
-				t.Fatalf("names=%v want %v", names, tc.want)
+			if strings.Join(req.names, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("names=%v want %v", req.names, tc.want)
 			}
-			if opt.live != tc.live {
-				t.Fatalf("live=%v want %v", opt.live, tc.live)
+			if req.opt.live != tc.live {
+				t.Fatalf("live=%v want %v", req.opt.live, tc.live)
 			}
 		})
 	}
@@ -130,8 +130,8 @@ func TestVerifyClaudeSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "claude 2.1.353: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "claude 2.1.353: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 
@@ -262,7 +262,7 @@ func TestVerifyLiveSuccess(t *testing.T) {
 	t.Setenv("SK_LINT_FAKE_CLAUDE_AUTH", "1")
 	dir := skillDir(t, "live-ok", basicMD("live-ok", "Live check with fake auth."))
 	stdout, stderr, code := runVerify(t, "--harness", "claude", "--live", dir)
-	if code != 0 || stderr != "" || !strings.Contains(stdout, "claude 2.1.353: ok") {
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "claude 2.1.353: loaded") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -292,7 +292,7 @@ func TestClaudeRealCLI(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("valid skill code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "claude ") || !strings.Contains(stdout, ": ok") {
+	if !strings.Contains(stdout, "claude ") || !strings.Contains(stdout, ": loaded") {
 		t.Fatalf("stdout %q", stdout)
 	}
 

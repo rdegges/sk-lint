@@ -16,6 +16,11 @@ func fakeHarnessMain(args []string) int {
 	if os.Getenv("SK_LINT_FAKE_CODEX") == "1" && fakeCodexChild(args) {
 		return RunFakeCodex(args)
 	}
+	// A test can turn on several fakes. The isolated config dir says which
+	// harness started this process.
+	if os.Getenv("SK_LINT_FAKE_CURSOR") == "1" && strings.Contains(os.Getenv("CURSOR_CONFIG_DIR"), "sk-lint-cursor-") {
+		return RunFakeCursor(args)
+	}
 	if os.Getenv("SK_LINT_FAKE_CLAUDE") == "1" {
 		return RunFakeClaude(args)
 	}

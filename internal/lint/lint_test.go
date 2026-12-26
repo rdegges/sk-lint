@@ -711,6 +711,32 @@ func TestLintNestedFolders(t *testing.T) {
 	mustContain(t, diags, "missing YAML frontmatter")
 }
 
+// These run on every disk. The check compares the names in the directory
+// listing, so a volume that folds case cannot hide the wrong spelling.
+func TestLintSkillFilenameCase(t *testing.T) {
+	for _, name := range []string{"skill.md", "SKILL.MD", "Skill.md"} {
+		dir := filepath.Join(t.TempDir(), "case-skill")
+		writeFile(t, filepath.Join(dir, name), basicMD("case-skill", "Wrong case."))
+		diags := Lint(dir)
+		mustCount(t, diags, 1)
+		mustContain(t, diags, "missing SKILL.md", name)
+	}
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{nil, "missing SKILL.md"},
+		{[]string{"README.md", "SKILL.md.bak"}, "missing SKILL.md"},
+		{[]string{"skill.md"}, `missing SKILL.md (found "skill.md"; the name is case-sensitive)`},
+		{[]string{"SKILL.md"}, ""},
+		{[]string{"SKILL.MD", "SKILL.md", "skill.md"}, ""},
+	} {
+		if got := checkSkillFileName(tc.names); got != tc.want {
+			t.Errorf("%v: got %q want %q", tc.names, got, tc.want)
+		}
+	}
+}
+
 func TestLintIgnoresWrongSkillFilename(t *testing.T) {
 	if !caseSensitiveFS(t) {
 		t.Skip("filesystem does not distinguish SKILL.md from skill.md")

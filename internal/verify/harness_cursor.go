@@ -29,11 +29,11 @@ const (
 //     .agents/skills, and .grok/skills
 //   - when the CLI supports it, `--trust inspect --json`, which must list
 //     the staged skill
-//   - on the legacy Cursor Agent CLI, which has no inspect command, confirm
-//     the CLI runs and the staged SKILL.md is in the Cursor skill directories
+//   - the legacy Cursor Agent CLI has no inspect command, so without --live
+//     the result there is "not verified"
 //
-// --live starts a short print-mode session and checks that the skill name
-// appears in the reply. That path needs a login or API key.
+// --live starts a short print-mode session and checks that the reply
+// lists the skill. That path needs a login or API key.
 //
 // Docs:
 //
@@ -49,10 +49,10 @@ func init() {
 
 func (cursorHarness) Name() string { return cursorHarnessName }
 
-func (cursorHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
+func (cursorHarness) Verify(skillDir string, opt verifyOpts) (result verifyResult) {
 	bin, err := lookCursor()
 	if err != nil {
-		return failResult(cursorHarnessName, "", err.Error())
+		return notInstalledResult(cursorHarnessName, err.Error())
 	}
 
 	ws, err := createIsolatedWorkspace("sk-lint-cursor-")
@@ -60,6 +60,7 @@ func (cursorHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failResult(cursorHarnessName, "", "cannot create isolated workspace: "+err.Error())
 	}
 	defer ws.Close()
+	defer func() { result.Notes = ws.notes }()
 
 	cursorHome := filepath.Join(ws.Home, ".cursor")
 	grokHome := filepath.Join(ws.Home, ".grok")
@@ -96,10 +97,15 @@ func (cursorHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failFindings(cursorHarnessName, version, findings)
 	}
 
+	var unverified []lint.Diagnostic
 	if cursorSupportsInspect(bin, ws, env) {
 		findings = append(findings, discoverCursorSkillInspect(bin, ws, env, folder)...)
-	} else {
-		findings = append(findings, checkCursorAgentCLI(bin, ws, env, folder)...)
+	} else if status, reason := checkCursorAgentCLI(ws, folder); status == statusFailed {
+		findings = append(findings, reason)
+	} else if !opt.live {
+		// A live session that lists the skill is real evidence, so only a
+		// default run is left unverified.
+		unverified = append(unverified, reason)
 	}
 
 	if opt.live {
@@ -110,7 +116,10 @@ func (cursorHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	if len(findings) > 0 {
 		return failFindings(cursorHarnessName, version, findings)
 	}
-	return verifyResult{Harness: cursorHarnessName, Passed: true, Version: version}
+	if len(unverified) > 0 {
+		return verifyResult{Harness: cursorHarnessName, Status: statusNotVerified, Version: version, Findings: unverified}
+	}
+	return verifyResult{Harness: cursorHarnessName, Status: statusLoaded, Version: version}
 }
 
 func rewriteCursorFindings(skillDir string, findings []lint.Diagnostic) []lint.Diagnostic {
@@ -225,7 +234,7 @@ func stageCursorSkill(ws *isolatedWorkspace, skillDir, folder string) error {
 		filepath.Join(ws.WorkDir, ".grok", "skills", folder),
 	}
 	for _, dest := range dests {
-		if err := copyDir(skillDir, dest); err != nil {
+		if err := ws.stageSkill(skillDir, dest); err != nil {
 			return err
 		}
 	}
@@ -343,35 +352,22 @@ func cursorInspectListsSkill(report cursorInspectReport, folder string) bool {
 	return false
 }
 
-// checkCursorAgentCLI covers the legacy Cursor Agent CLI, which can print a
-// version and account info locally but has no inspect or skill-validate
-// command. Default verification still stages the skill into the directories
-// Cursor documents and confirms SKILL.md is present there. --live is the
-// path that starts a session.
-func checkCursorAgentCLI(bin string, ws *isolatedWorkspace, env []string, folder string) []lint.Diagnostic {
-	stdout, stderr, code, err := runCursor(bin, ws, env, "about", "--format", "json")
-	if err != nil {
-		return []lint.Diagnostic{{Msg: "cursor-agent about failed: " + err.Error()}}
-	}
-	if code != 0 {
-		// Some builds may not support about. Version already succeeded, so
-		// keep going if the staged skill files are present.
-		_ = stdout
-		_ = stderr
-	}
-	staged := []string{
-		filepath.Join(ws.WorkDir, ".cursor", "skills", folder, lint.SkillFileName),
-		filepath.Join(ws.WorkDir, ".agents", "skills", folder, lint.SkillFileName),
-	}
-	for _, path := range staged {
-		if fileExists(path) {
-			return nil
+// checkCursorAgentCLI covers the legacy Cursor Agent CLI, which has no
+// inspect or skill-validate command. sk-lint can only see its own staged copy
+// there, which says nothing about whether the CLI loads the skill. A missing
+// SKILL.md is a failure; anything else is not verified. --live is the path
+// that gets an answer from this CLI.
+func checkCursorAgentCLI(ws *isolatedWorkspace, folder string) (harnessStatus, lint.Diagnostic) {
+	staged := filepath.Join(ws.WorkDir, ".cursor", "skills", folder, lint.SkillFileName)
+	if !fileExists(staged) {
+		return statusFailed, lint.Diagnostic{
+			Path: staged,
+			Msg:  fmt.Sprintf("Cursor Agent CLI has no inspect command, and staged skill %q is missing SKILL.md", folder),
 		}
 	}
-	return []lint.Diagnostic{{
-		Path: filepath.Join(ws.WorkDir, ".cursor", "skills", folder, lint.SkillFileName),
-		Msg:  fmt.Sprintf("Cursor Agent CLI has no inspect command, and staged skill %q is missing SKILL.md", folder),
-	}}
+	return statusNotVerified, lint.Diagnostic{
+		Msg: fmt.Sprintf("this CLI did not provide a skill listing (inspect --json), so sk-lint cannot tell whether it loads skill %q. Install Grok Build, or use --live", folder),
+	}
 }
 
 func liveCursorSession(bin string, ws *isolatedWorkspace, env []string, folder string) []lint.Diagnostic {
@@ -398,8 +394,8 @@ func liveCursorSession(bin string, ws *isolatedWorkspace, env []string, folder s
 		}
 		return []lint.Diagnostic{{Msg: msg}}
 	}
-	if !strings.Contains(strings.ToLower(combined), strings.ToLower(folder)) {
-		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Cursor / Grok Build session did not mention skill %q", folder)}}
+	if !liveReplyListsSkill(stdout, folder) {
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live Cursor / Grok Build session did not list skill %q", folder)}}
 	}
 	return nil
 }

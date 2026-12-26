@@ -283,8 +283,10 @@ func TestVerifyHelpStillWorks(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "verify --harness") || !strings.Contains(stdout, "--live") {
-		t.Fatalf("help missing verify flags: %q", stdout)
+	for _, want := range []string{"verify --harness", "--live", "--require", "loaded", "failed", "not verified", "not installed"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("help missing %q: %q", want, stdout)
+		}
 	}
 }
 
@@ -304,8 +306,8 @@ func TestCLIVerifyClaudeSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "claude 2.1.353: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "claude 2.1.353: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 
@@ -319,8 +321,8 @@ func TestCLIVerifyCursorSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "cursor 2.0.25: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "cursor 2.0.25: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 
@@ -334,8 +336,8 @@ func TestCLIVerifyOpenCodeSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "opencode 2.6.4: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "opencode 2.6.4: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 

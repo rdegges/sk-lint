@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/rdegges/sk-lint/internal/lint"
 )
 
 // isolatedWorkspace is a throwaway tree used by Layer 2. Harness processes
@@ -18,6 +21,9 @@ type isolatedWorkspace struct {
 	Home      string
 	ConfigDir string
 	WorkDir   string
+
+	// notes lists the parts of the skill that staging left out.
+	notes []lint.Diagnostic
 }
 
 func createIsolatedWorkspace(prefix string) (*isolatedWorkspace, error) {
@@ -153,23 +159,44 @@ func removeAllRetry(path string) error {
 	return err
 }
 
+// stageSkill copies the skill folder into dest and records a note for each
+// directory symlink that was left out. A harness can stage the same skill in
+// several places, so repeated notes are dropped.
+func (ws *isolatedWorkspace) stageSkill(skillDir, dest string) error {
+	skipped, err := copyDir(skillDir, dest)
+	for _, rel := range skipped {
+		note := lint.Diagnostic{
+			Path: filepath.Join(skillDir, rel),
+			Msg:  "directory symlink was not copied into the isolated workspace, so its contents were not checked",
+		}
+		if !slices.Contains(ws.notes, note) {
+			ws.notes = append(ws.notes, note)
+		}
+	}
+	return err
+}
+
 // copyDir copies a skill folder into dest. The source path is resolved so a
 // skill folder that is itself a symlink is staged as real files. Nested
 // directory symlinks are skipped: Claude Code's plugin validator does not
-// follow them, and copying the target could escape the skill folder.
-func copyDir(src, dest string) error {
+// follow them, and copying the target could escape the skill folder. The
+// skipped links are returned as paths relative to src.
+//
+// File permissions are kept, so bundled scripts stay executable. Directories
+// are always 0755, because a read-only one could not be filled or deleted.
+func copyDir(src, dest string) (skipped []string, err error) {
 	resolved, err := filepath.EvalSymlinks(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", src)
+		return nil, fmt.Errorf("%s is not a directory", src)
 	}
-	return filepath.Walk(resolved, func(path string, fi os.FileInfo, err error) error {
+	err = filepath.Walk(resolved, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -187,10 +214,10 @@ func copyDir(src, dest string) error {
 				return err
 			}
 			if followed.IsDir() {
-				if path == resolved {
-					return nil
-				}
-				return filepath.SkipDir
+				// Walk does not descend into symlinks. SkipDir here would
+				// skip the rest of the parent directory instead.
+				skipped = append(skipped, rel)
+				return nil
 			}
 			fi = followed
 		}
@@ -203,17 +230,18 @@ func copyDir(src, dest string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		return copyFile(path, target)
+		return copyFile(path, target, fi.Mode().Perm())
 	})
+	return skipped, err
 }
 
-func copyFile(src, dest string) error {
+func copyFile(src, dest string, perm os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
@@ -222,5 +250,9 @@ func copyFile(src, dest string) error {
 	if copyErr != nil {
 		return copyErr
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	// The mode passed to OpenFile is filtered by the umask.
+	return os.Chmod(dest, perm)
 }

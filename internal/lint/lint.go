@@ -179,12 +179,20 @@ func statFollow(path string) (os.FileInfo, []Diagnostic) {
 }
 
 func lintDir(dir, dirBase string) []Diagnostic {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []Diagnostic{{Path: dir, Msg: "cannot read path: " + err.Error()}}
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	if msg := checkSkillFileName(names); msg != "" {
+		return []Diagnostic{{Path: dir, Msg: msg}}
+	}
 	skillPath := filepath.Join(dir, SkillFileName)
 	lst, err := os.Lstat(skillPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return []Diagnostic{{Path: dir, Msg: "missing SKILL.md"}}
-		}
 		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
 	}
 	if lst.Mode()&os.ModeSymlink != 0 {
@@ -208,6 +216,26 @@ func lintDir(dir, dirBase string) []Diagnostic {
 		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
 	}
 	return validateSkill(skillPath, dirBase, string(data))
+}
+
+// checkSkillFileName looks for SKILL.md in a directory listing and returns a
+// problem, or "" when it is there. Opening SKILL.md is not enough: macOS and
+// Windows volumes usually fold case, so a skill.md would open there and then
+// be missing on Linux.
+func checkSkillFileName(names []string) string {
+	wrongCase := ""
+	for _, name := range names {
+		if name == SkillFileName {
+			return ""
+		}
+		if wrongCase == "" && strings.EqualFold(name, SkillFileName) {
+			wrongCase = name
+		}
+	}
+	if wrongCase != "" {
+		return fmt.Sprintf("missing SKILL.md (found %q; the name is case-sensitive)", wrongCase)
+	}
+	return "missing SKILL.md"
 }
 
 func tooLargeMsg(n int64) string {

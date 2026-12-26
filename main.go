@@ -24,11 +24,19 @@ Flags:
 
 verify flags:
   --harness <name>     harness to run; repeat or comma-separate names, or use all
+  --require <name>     exit non-zero unless this harness reports loaded; repeat or
+                       comma-separate names, or use all for every harness in the run
   --live               optional live session check (needs harness auth; off by default)
 
 lint exits 0 when the skill folder is valid. Problems and bad usage exit non-zero.
-verify runs the static lint first, then each requested harness. It exits 0 only
-when lint and every harness pass.
+verify runs the static lint first, then each requested harness, and prints one
+status per harness:
+  loaded          the harness reported the skill
+  failed          the harness did not accept the skill, or a check broke
+  not verified    the harness ran but cannot say whether the skill loaded
+  not installed   the harness CLI was not found
+It exits non-zero when lint fails, a harness failed, a harness you named is not
+installed, or a --require harness is not loaded.
 `
 
 // version, commit, and date are overridden with -ldflags on release builds.

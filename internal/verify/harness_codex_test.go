@@ -81,8 +81,8 @@ func TestVerifyCodexSuccess(t *testing.T) {
 	if !strings.Contains(stdout, mustAbs(t, dir)+": ok") {
 		t.Fatalf("stdout %q", stdout)
 	}
-	if !strings.Contains(stdout, "codex 0.179.0: ok") {
-		t.Fatalf("missing harness ok: %q", stdout)
+	if !strings.Contains(stdout, "codex 0.179.0: loaded") {
+		t.Fatalf("missing harness status: %q", stdout)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestVerifyCodexLiveSuccess(t *testing.T) {
 	t.Setenv("SK_LINT_FAKE_CODEX_AUTH", "1")
 	dir := skillDir(t, "live-ok", basicMD("live-ok", "Live check with fake auth."))
 	stdout, stderr, code := runVerify(t, "--harness", "codex", "--live", dir)
-	if code != 0 || stderr != "" || !strings.Contains(stdout, "codex 0.179.0: ok") {
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "codex 0.179.0: loaded") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -246,7 +246,7 @@ func TestCodexRealCLI(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("valid skill code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "codex ") || !strings.Contains(stdout, ": ok") {
+	if !strings.Contains(stdout, "codex ") || !strings.Contains(stdout, ": loaded") {
 		t.Fatalf("stdout %q", stdout)
 	}
 

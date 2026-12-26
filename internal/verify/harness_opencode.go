@@ -58,10 +58,10 @@ type opencodeHarness struct{}
 
 func (opencodeHarness) Name() string { return opencodeHarnessName }
 
-func (opencodeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
+func (opencodeHarness) Verify(skillDir string, opt verifyOpts) (result verifyResult) {
 	bin, err := lookOpenCode()
 	if err != nil {
-		return failResult(opencodeHarnessName, "", err.Error())
+		return notInstalledResult(opencodeHarnessName, err.Error())
 	}
 
 	ws, err := createIsolatedWorkspace("sk-lint-opencode-")
@@ -69,6 +69,7 @@ func (opencodeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 		return failResult(opencodeHarnessName, "", "cannot create isolated workspace: "+err.Error())
 	}
 	defer ws.Close()
+	defer func() { result.Notes = ws.notes }()
 
 	if err := os.MkdirAll(filepath.Join(ws.Home, ".local", "state"), 0o755); err != nil {
 		return failResult(opencodeHarnessName, "", "cannot create isolated workspace: "+err.Error())
@@ -118,7 +119,7 @@ func (opencodeHarness) Verify(skillDir string, opt verifyOpts) verifyResult {
 	if listed == nil {
 		return failResult(opencodeHarnessName, version, fmt.Sprintf("OpenCode did not discover skill %q", folder))
 	}
-	return verifyResult{Harness: opencodeHarnessName, Passed: true, Version: version}
+	return verifyResult{Harness: opencodeHarnessName, Status: statusLoaded, Version: version}
 }
 
 func lookOpenCode() (string, error) {
@@ -309,7 +310,7 @@ type opencodeStage struct {
 
 func stageOpenCodeSkill(ws *isolatedWorkspace, skillDir, folder string) (opencodeStage, error) {
 	dest := filepath.Join(ws.WorkDir, ".opencode", "skills", folder)
-	if err := copyDir(skillDir, dest); err != nil {
+	if err := ws.stageSkill(skillDir, dest); err != nil {
 		return opencodeStage{}, err
 	}
 	return opencodeStage{skillFile: filepath.Join(dest, lint.SkillFileName)}, nil
@@ -403,8 +404,8 @@ func liveOpenCodeSession(bin string, ws *isolatedWorkspace, env []string, folder
 	if text == "" {
 		text = combined
 	}
-	if !strings.Contains(strings.ToLower(text), strings.ToLower(folder)) {
-		return []lint.Diagnostic{{Msg: fmt.Sprintf("live OpenCode session did not mention skill %q", folder)}}
+	if !liveReplyListsSkill(text, folder) {
+		return []lint.Diagnostic{{Msg: fmt.Sprintf("live OpenCode session did not list skill %q", folder)}}
 	}
 	return nil
 }

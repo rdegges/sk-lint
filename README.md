@@ -40,9 +40,29 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 `--harness` can be repeated or comma-separated. `--harness all` runs every
 harness this build knows about. Today that list is `claude`, `codex`, `cursor`, `opencode`, and `pi`.
 
-A clean run prints the lint `ok` line and one `ok` line per harness, including
-the harness CLI version when it reports one. Lint problems, harness failures,
-a missing harness binary, and bad usage all exit non-zero.
+A run prints the lint result and one status line per harness, including the
+harness CLI version when it reports one:
+
+| Status | Meaning | Exits non-zero |
+| --- | --- | --- |
+| `loaded` | The harness reported the skill. | No |
+| `failed` | The harness did not accept the skill, or a check broke. | Yes |
+| `not verified` | The harness ran, but cannot say whether the skill loaded. | Only with `--require` |
+| `not installed` | The harness CLI was not found. | If you named the harness, or with `--require` |
+
+Lint problems and bad usage also exit non-zero. `--harness all` skips harnesses
+that are not installed, so it can exit 0 without loading the skill anywhere.
+
+In CI, use `--require` to say which harnesses have to report `loaded`. It takes
+the same names as `--harness`. `--require all` means every harness in the run.
+
+```
+./sk-lint verify --harness all --require claude,codex path/to/skill
+./sk-lint verify --harness claude,codex --require all path/to/skill
+```
+
+Directory symlinks inside a skill are not copied into the temporary workspace.
+`verify` prints a `note:` line for each one it leaves out.
 
 ### Claude Code (`claude`)
 
@@ -92,9 +112,8 @@ runs the real CLI:
    the staged skill. Untrusted inspect omits project skills, so `--trust` is
    required for this local check.
 3. The legacy Cursor Agent CLI has no `inspect` command. On that CLI,
-   default verify confirms the binary runs and that `SKILL.md` was staged
-   into the Cursor skill directories. It cannot list loaded skills without a
-   session.
+   default verify reports `not verified`, because the CLI cannot list loaded
+   skills without a session. `--live` can report `loaded` there.
 
 The temporary workspace is deleted when the run finishes. Your real
 `~/.cursor` and `~/.grok` directories are left alone.
@@ -229,7 +248,8 @@ commit, and date baked in at build time.
 
 ## Releases
 
-Pushing a tag such as `v0.1.0` runs the release workflow. GoReleaser builds
+Pushing a tag such as `v0.1.0` runs the release workflow. It runs the full CI
+workflow first and publishes nothing if a check fails. GoReleaser then builds
 static binaries for Linux (`amd64` and `arm64`), macOS (`amd64` and `arm64`),
 Windows (`amd64`), and FreeBSD (`amd64` and `arm64`). The GitHub Release gets
 those binaries in archives (`tar.gz` on Unix, `zip` on Windows), a SHA256
