@@ -67,7 +67,7 @@ func TestExtractFrontmatter(t *testing.T) {
 
 func TestDecodeFrontmatterShapes(t *testing.T) {
 	t.Run("inline dashes survive", func(t *testing.T) {
-		fields, problems, err := decodeFrontmatter("name: dash-value\ndescription: \"use --- between parts\"\n")
+		fields, _, problems, err := decodeFrontmatter("name: dash-value\ndescription: \"use --- between parts\"\n")
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v", err, problems)
 		}
@@ -81,7 +81,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fields, problems, err := decodeFrontmatter(raw)
+		fields, _, problems, err := decodeFrontmatter(raw)
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v raw=%q", err, problems, raw)
 		}
@@ -91,7 +91,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("comment only is an empty map", func(t *testing.T) {
-		fields, problems, err := decodeFrontmatter("# just a comment\n")
+		fields, _, problems, err := decodeFrontmatter("# just a comment\n")
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v", err, problems)
 		}
@@ -102,7 +102,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 
 	t.Run("null document is an empty map", func(t *testing.T) {
 		for _, raw := range []string{"null\n", "~\n", "Null\n", "NULL\n"} {
-			fields, problems, err := decodeFrontmatter(raw)
+			fields, _, problems, err := decodeFrontmatter(raw)
 			if err != nil || len(problems) > 0 || len(fields) != 0 {
 				t.Fatalf("raw %q err=%v problems=%v fields=%#v", raw, err, problems, fields)
 			}
@@ -110,21 +110,21 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("list is not a mapping", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("- a\n- b\n")
+		_, _, _, err := decodeFrontmatter("- a\n- b\n")
 		if err == nil || !strings.Contains(err.Error(), "must be a YAML mapping") {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("scalar is not a mapping", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("hello\n")
+		_, _, _, err := decodeFrontmatter("hello\n")
 		if err == nil || !strings.Contains(err.Error(), "must be a YAML mapping") {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("malformed", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("name: [unterminated\n")
+		_, _, _, err := decodeFrontmatter("name: [unterminated\n")
 		if err == nil || !strings.Contains(err.Error(), "malformed YAML") {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("duplicate top-level key", func(t *testing.T) {
-		_, problems, err := decodeFrontmatter("name: a\nname: b\ndescription: c\n")
+		_, _, problems, err := decodeFrontmatter("name: a\nname: b\ndescription: c\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("duplicate metadata key", func(t *testing.T) {
-		_, problems, err := decodeFrontmatter("metadata:\n  author: a\n  author: b\nname: n\n")
+		_, _, problems, err := decodeFrontmatter("metadata:\n  author: a\n  author: b\nname: n\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("triple duplicate reports once", func(t *testing.T) {
-		_, problems, err := decodeFrontmatter("name: a\nname: b\nname: c\n")
+		_, _, problems, err := decodeFrontmatter("name: a\nname: b\nname: c\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("alias resolves", func(t *testing.T) {
-		fields, problems, err := decodeFrontmatter("name: &n my-skill\ndescription: *n\n")
+		fields, _, problems, err := decodeFrontmatter("name: &n my-skill\ndescription: *n\n")
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v", err, problems)
 		}
@@ -174,14 +174,14 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("alias cycle errors", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("name: &a [*a]\ndescription: x\n")
+		_, _, _, err := decodeFrontmatter("name: &a [*a]\ndescription: x\n")
 		if err == nil || !strings.Contains(err.Error(), "malformed YAML") {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("timestamp type", func(t *testing.T) {
-		fields, problems, err := decodeFrontmatter("description: 2024-01-01\nname: a\n")
+		fields, _, problems, err := decodeFrontmatter("description: 2024-01-01\nname: a\n")
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v", err, problems)
 		}
@@ -191,7 +191,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("yes is a string", func(t *testing.T) {
-		fields, _, err := decodeFrontmatter("name: yes\n")
+		fields, _, _, err := decodeFrontmatter("name: yes\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +201,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("true is a bool", func(t *testing.T) {
-		fields, _, err := decodeFrontmatter("name: true\n")
+		fields, _, _, err := decodeFrontmatter("name: true\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +211,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("quoted number is a string", func(t *testing.T) {
-		fields, _, err := decodeFrontmatter("name: \"123\"\n")
+		fields, _, _, err := decodeFrontmatter("name: \"123\"\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,7 +221,7 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("unquoted 123 is an int", func(t *testing.T) {
-		fields, _, err := decodeFrontmatter("name: 123\n")
+		fields, _, _, err := decodeFrontmatter("name: 123\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,14 +231,14 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("multiple documents", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("a: 1\n---\nb: 2\n")
+		_, _, _, err := decodeFrontmatter("a: 1\n---\nb: 2\n")
 		if err == nil || !strings.Contains(err.Error(), "multiple YAML documents") {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("document end marker", func(t *testing.T) {
-		fields, problems, err := decodeFrontmatter("name: my-skill\ndescription: hi\n...\n")
+		fields, _, problems, err := decodeFrontmatter("name: my-skill\ndescription: hi\n...\n")
 		if err != nil || len(problems) > 0 {
 			t.Fatalf("err=%v problems=%v", err, problems)
 		}
@@ -248,14 +248,14 @@ func TestDecodeFrontmatterShapes(t *testing.T) {
 	})
 
 	t.Run("complex key", func(t *testing.T) {
-		_, _, err := decodeFrontmatter("? [a, b]\n: value\nname: my-skill\n")
+		_, _, _, err := decodeFrontmatter("? [a, b]\n: value\nname: my-skill\n")
 		if err == nil || !strings.Contains(err.Error(), "keys must be strings") {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("block name keeps newline", func(t *testing.T) {
-		fields, _, err := decodeFrontmatter("name: |\n  my-skill\n")
+		fields, _, _, err := decodeFrontmatter("name: |\n  my-skill\n")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func TestFrontmatterDepthGuard(t *testing.T) {
 		nested.WriteByte('}')
 	}
 	nested.WriteString("\ndescription: hi\n")
-	_, _, err := decodeFrontmatter(nested.String())
+	_, _, _, err := decodeFrontmatter(nested.String())
 	if err == nil || !strings.Contains(err.Error(), "too deeply nested") {
 		t.Fatalf("nested: %v", err)
 	}
@@ -287,13 +287,13 @@ func TestFrontmatterDepthGuard(t *testing.T) {
 		indented.WriteString(strings.Repeat(" ", (i+1)*2))
 		indented.WriteString("a:\n")
 	}
-	_, _, err = decodeFrontmatter(indented.String())
+	_, _, _, err = decodeFrontmatter(indented.String())
 	if err == nil || !strings.Contains(err.Error(), "too deeply nested") {
 		t.Fatalf("indent: %v", err)
 	}
 
 	quoted := "name: brace-skill\ndescription: \"" + strings.Repeat("{", 80) + strings.Repeat("}", 80) + "\"\n"
-	fields, problems, err := decodeFrontmatter(quoted)
+	fields, _, problems, err := decodeFrontmatter(quoted)
 	if err != nil || len(problems) > 0 {
 		t.Fatalf("quoted braces: err=%v problems=%v", err, problems)
 	}
@@ -302,7 +302,7 @@ func TestFrontmatterDepthGuard(t *testing.T) {
 	}
 
 	single := "name: brace-skill\ndescription: '" + strings.Repeat("{", 80) + "'\n"
-	if _, _, err := decodeFrontmatter(single); err != nil {
+	if _, _, _, err := decodeFrontmatter(single); err != nil {
 		t.Fatal(err)
 	}
 }

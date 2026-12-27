@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -63,14 +64,19 @@ const (
 	// maxSkillFileBytes is a local guard so a huge SKILL.md is not read
 	// into memory. The Agent Skills spec does not cap file size.
 	// https://agentskills.io/specification#body-content says the body has
-	// "no format restrictions". Keeping SKILL.md under 500 lines is
-	// guidance, not a lint error:
-	// https://agentskills.io/specification#progressive-disclosure
+	// "no format restrictions".
 	// OpenAI plugin upload rejects an empty body (skill_body_empty,
 	// https://developers.openai.com/plugins/deploy/submission-errors).
 	// The spec's own minimal example has no body, so an empty body is
 	// allowed here.
 	maxSkillFileBytes int64 = 1 << 20
+
+	// minDescriptionWords and minDescriptionLen are local thresholds, not
+	// spec limits. A description under both is reported as terse. The spec's
+	// own poor example, "Helps with PDFs.", has three words:
+	// https://agentskills.io/specification#description-field
+	minDescriptionWords = 4
+	minDescriptionLen   = 40
 )
 
 // allowedFields is the closed set in the Agent Skills frontmatter table.
@@ -101,178 +107,322 @@ var allowedFields = map[string]struct{}{
 	"allowed-tools": {},
 }
 
-// Diagnostic is one lint or harness finding. Path and Field may be empty.
+// vagueNames are whole names that say nothing about the skill. Names that only
+// contain one of these words, such as test-runner, are fine. The first group is
+// Anthropic's own list of names to avoid:
+// https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices#naming-conventions
+var vagueNames = map[string]struct{}{
+	"helper": {}, "utils": {}, "tools": {}, "documents": {}, "data": {}, "files": {},
+
+	"helpers": {}, "util": {}, "utility": {}, "utilities": {}, "tool": {},
+	"document": {}, "file": {}, "misc": {}, "miscellaneous": {}, "stuff": {},
+	"general": {}, "common": {}, "skill": {}, "test": {}, "tests": {},
+	"temp": {}, "tmp": {}, "untitled": {},
+}
+
+// Diagnostic is one lint or harness finding. Any field but Msg may be empty.
+// Lint findings always have a Rule, Severity, Hint, and URL. Line and Column
+// are 1-based, and zero when the finding is not about a place in a file.
 type Diagnostic struct {
 	Path  string
 	Field string
 	Msg   string
+
+	Rule     string
+	Severity Severity
+	Line     int
+	Column   int
+	Hint     string
+	URL      string
 }
 
+// String is the finding on one line, without its hint.
 func (d Diagnostic) String() string {
-	switch {
-	case d.Path != "" && d.Field != "":
-		return fmt.Sprintf("%s: field %q: %s", d.Path, d.Field, d.Msg)
-	case d.Path != "":
-		return fmt.Sprintf("%s: %s", d.Path, d.Msg)
-	case d.Field != "":
+	var b strings.Builder
+	if d.Path != "" {
+		b.WriteString(d.Path)
+		if d.Line > 0 {
+			fmt.Fprintf(&b, ":%d", d.Line)
+			if d.Column > 0 {
+				fmt.Fprintf(&b, ":%d", d.Column)
+			}
+		}
+		b.WriteString(": ")
+	}
+	if d.Rule != "" {
+		fmt.Fprintf(&b, "%s %s: ", d.Severity, d.Rule)
+	}
+	b.WriteString(d.Text())
+	return b.String()
+}
+
+// Text is the message with the field it is about, and no location or rule.
+func (d Diagnostic) Text() string {
+	if d.Field != "" {
 		return fmt.Sprintf("field %q: %s", d.Field, d.Msg)
-	default:
-		return d.Msg
 	}
+	return d.Msg
 }
 
-type fieldMsg struct {
-	field string
-	msg   string
-}
-
-func toDiags(path string, msgs []fieldMsg) []Diagnostic {
-	out := make([]Diagnostic, len(msgs))
-	for i, m := range msgs {
-		out[i] = Diagnostic{Path: path, Field: m.field, Msg: m.msg}
+// Count returns the number of errors and warnings in diags.
+func Count(diags []Diagnostic) (errors, warnings int) {
+	for _, d := range diags {
+		if d.Severity == SeverityWarning {
+			warnings++
+		} else {
+			errors++
+		}
 	}
-	return out
+	return errors, warnings
 }
 
-// Lint checks one skill folder. path may be the folder itself; a nested
-// SKILL.md in a subdirectory is not a substitute for one at the folder root.
+// skill is one linted skill. name is empty when the frontmatter has no usable
+// name.
+type skill struct {
+	path    string // SKILL.md, or the folder when there is none
+	name    string
+	namePos position
+	diags   []Diagnostic
+}
+
+// Lint checks one skill. path is the skill folder or the SKILL.md in it. A
+// nested SKILL.md in a subdirectory is not a substitute for one at the folder
+// root; Scan is what looks for skills below a directory.
 func Lint(path string) []Diagnostic {
-	if strings.TrimSpace(path) == "" {
-		return []Diagnostic{{Msg: "path is required"}}
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
-	}
-	info, diags := statFollow(abs)
+	dir, diags := resolveSkillDir(path)
 	if diags != nil {
 		return diags
 	}
-	if !info.IsDir() {
-		return []Diagnostic{{Path: abs, Msg: "not a directory"}}
+	return lintDir(dir).diags
+}
+
+// SkillDir returns the absolute folder of the skill at path, which may be the
+// folder or the SKILL.md in it. A path that cannot be a skill is returned
+// unchanged.
+func SkillDir(path string) string {
+	dir, diags := resolveSkillDir(path)
+	if diags != nil {
+		return path
 	}
-	// Use the folder name the caller pointed at. FileInfo.Name after Stat
-	// follows symlinks and would be the target directory, not the name the
-	// skill ships under.
-	return lintDir(abs, filepath.Base(abs))
+	return dir
+}
+
+func resolveSkillDir(path string) (string, []Diagnostic) {
+	if strings.TrimSpace(path) == "" {
+		return "", pathDiag(path, "path is required", "pass a skill folder, a SKILL.md, or a repository")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", pathDiag(path, "cannot read path: "+err.Error(), "check that the path is valid")
+	}
+	info, diags := statFollow(abs)
+	if diags != nil {
+		return "", diags
+	}
+	if info.IsDir() {
+		return abs, nil
+	}
+	// The name is compared without case so that skill.md gets the specific
+	// "case-sensitive" finding from its folder.
+	if strings.EqualFold(filepath.Base(abs), SkillFileName) {
+		return filepath.Dir(abs), nil
+	}
+	return "", pathDiag(abs, "not a directory or a SKILL.md file", "pass a skill folder, a SKILL.md, or a repository")
+}
+
+func pathDiag(path, msg, hint string) []Diagnostic {
+	return []Diagnostic{finding{rule: RulePath, msg: msg, hint: hint}.at(path)}
 }
 
 func statFollow(path string) (os.FileInfo, []Diagnostic) {
+	const permission = "check that you have permission to read it"
 	lst, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, []Diagnostic{{Path: path, Msg: "path does not exist"}}
+			return nil, pathDiag(path, "path does not exist", "check the spelling, and the directory you are running from")
 		}
-		return nil, []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
+		return nil, pathDiag(path, "cannot read path: "+err.Error(), permission)
 	}
 	if lst.Mode()&os.ModeSymlink != 0 {
 		info, err := os.Stat(path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil, []Diagnostic{{Path: path, Msg: "broken symlink"}}
+				return nil, pathDiag(path, "broken symlink", "point the link at a skill folder, or delete it")
 			}
-			return nil, []Diagnostic{{Path: path, Msg: "cannot read path: " + err.Error()}}
+			return nil, pathDiag(path, "cannot read path: "+err.Error(), permission)
 		}
 		return info, nil
 	}
 	return lst, nil
 }
 
-func lintDir(dir, dirBase string) []Diagnostic {
+// lintDir checks the skill in dir. The expected name is the folder name the
+// caller pointed at. FileInfo.Name after Stat follows symlinks and would be the
+// target directory, not the name the skill ships under.
+func lintDir(dir string) skill {
+	fail := func(path, rule, msg, hint string) skill {
+		return skill{path: path, diags: []Diagnostic{finding{rule: rule, msg: msg, hint: hint}.at(path)}}
+	}
+	const permission = "check that you have permission to read it"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return []Diagnostic{{Path: dir, Msg: "cannot read path: " + err.Error()}}
+		return fail(dir, RulePath, "cannot read path: "+err.Error(), permission)
 	}
 	names := make([]string, len(entries))
 	for i, entry := range entries {
 		names[i] = entry.Name()
 	}
-	if msg := checkSkillFileName(names); msg != "" {
-		return []Diagnostic{{Path: dir, Msg: msg}}
+	if msg, hint := checkSkillFileName(names); msg != "" {
+		return fail(dir, RuleMissingSkillFile, msg, hint)
 	}
 	skillPath := filepath.Join(dir, SkillFileName)
-	lst, err := os.Lstat(skillPath)
+	info, err := os.Stat(skillPath)
 	if err != nil {
-		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
-	}
-	if lst.Mode()&os.ModeSymlink != 0 {
-		info, err := os.Stat(skillPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return []Diagnostic{{Path: skillPath, Msg: "broken symlink"}}
-			}
-			return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
+		if os.IsNotExist(err) {
+			return fail(skillPath, RuleUnreadableFile, "broken symlink", "point the link at a file, or replace it with a real SKILL.md")
 		}
-		lst = info
+		return fail(skillPath, RuleUnreadableFile, "cannot read file: "+err.Error(), permission)
 	}
-	if !lst.Mode().IsRegular() {
-		return []Diagnostic{{Path: skillPath, Msg: "SKILL.md is not a regular file"}}
+	if !info.Mode().IsRegular() {
+		return fail(skillPath, RuleUnreadableFile, "SKILL.md is not a regular file", "replace it with a Markdown file named SKILL.md")
 	}
-	if lst.Size() > maxSkillFileBytes {
-		return []Diagnostic{{Path: skillPath, Msg: tooLargeMsg(lst.Size())}}
+	if info.Size() > maxSkillFileBytes {
+		return fail(skillPath, RuleFileTooLarge, tooLargeMsg(info.Size()), tooLargeHint)
 	}
 	data, err := os.ReadFile(skillPath)
 	if err != nil {
-		return []Diagnostic{{Path: skillPath, Msg: "cannot read file: " + err.Error()}}
+		return fail(skillPath, RuleUnreadableFile, "cannot read file: "+err.Error(), permission)
 	}
-	return validateSkill(skillPath, dirBase, string(data))
+	return checkSkill(skillPath, filepath.Base(dir), string(data))
 }
 
 // checkSkillFileName looks for SKILL.md in a directory listing and returns a
-// problem, or "" when it is there. Opening SKILL.md is not enough: macOS and
+// problem and its hint, or "" when it is there. Opening SKILL.md is not enough: macOS and
 // Windows volumes usually fold case, so a skill.md would open there and then
 // be missing on Linux.
-func checkSkillFileName(names []string) string {
+func checkSkillFileName(names []string) (msg, hint string) {
 	wrongCase := ""
 	for _, name := range names {
 		if name == SkillFileName {
-			return ""
+			return "", ""
 		}
 		if wrongCase == "" && strings.EqualFold(name, SkillFileName) {
 			wrongCase = name
 		}
 	}
 	if wrongCase != "" {
-		return fmt.Sprintf("missing SKILL.md (found %q; the name is case-sensitive)", wrongCase)
+		return fmt.Sprintf("missing SKILL.md (found %q; the name is case-sensitive)", wrongCase),
+			"rename " + code(wrongCase) + " to `SKILL.md`"
 	}
-	return "missing SKILL.md"
+	return "missing SKILL.md", "add a SKILL.md with `name` and `description` frontmatter"
 }
+
+const tooLargeHint = "move reference material into separate files under references/"
 
 func tooLargeMsg(n int64) string {
 	return fmt.Sprintf("file is too large (%d bytes; limit is %d)", n, maxSkillFileBytes)
 }
 
-func validateSkill(skillPath, dirBase, content string) []Diagnostic {
+func checkSkill(skillPath, dirBase, content string) skill {
+	sk := skill{path: skillPath}
+	report := func(findings ...finding) {
+		for _, f := range findings {
+			sk.diags = append(sk.diags, f.at(skillPath))
+		}
+	}
 	if int64(len(content)) > maxSkillFileBytes {
-		return []Diagnostic{{Path: skillPath, Msg: tooLargeMsg(int64(len(content)))}}
+		report(finding{rule: RuleFileTooLarge, msg: tooLargeMsg(int64(len(content))), hint: tooLargeHint})
+		return sk
 	}
-	raw, _, err := extractFrontmatter(content)
+	raw, body, err := extractFrontmatter(content)
 	if err != nil {
-		return []Diagnostic{{Path: skillPath, Msg: err.Error()}}
+		hint := "start the file with a --- line, then `name` and `description`, then another --- line"
+		if err == errUnclosedFrontmatter {
+			hint = "add a --- line after the last frontmatter field"
+		}
+		report(finding{rule: RuleNoFrontmatter, msg: err.Error(), hint: hint, pos: position{1, 1}})
+		return sk
 	}
-	fields, problems, err := decodeFrontmatter(raw)
+
+	fields, nodes, problems, err := decodeFrontmatter(raw)
 	if err != nil {
-		return []Diagnostic{{Path: skillPath, Msg: err.Error()}}
+		f := finding{rule: RuleInvalidFrontmatter, msg: err.Error(), hint: "flatten the nested values", pos: position{1, 1}}
+		if yerr, ok := err.(*yamlError); ok {
+			f.hint, f.pos = yerr.hint, yerr.pos
+		}
+		problems = []finding{f}
+	} else if len(problems) == 0 {
+		problems = validateFields(dirBase, fields, nodes)
+		if name, ok := fields["name"].(string); ok {
+			sk.name = strings.TrimSpace(name)
+			sk.namePos = inFile(nodes["name"].value)
+		}
 	}
-	if len(problems) > 0 {
-		return toDiags(skillPath, problems)
+	for _, f := range problems {
+		f.pos = inFile(f.pos)
+		report(f)
 	}
-	return validateFields(skillPath, dirBase, fields)
+
+	// The body checks do not depend on the frontmatter being valid.
+	// extractFrontmatter ends every line with one newline, so the count is
+	// the number of frontmatter lines. Two more are the --- lines.
+	report(checkBody(filepath.Dir(skillPath), body, strings.Count(raw, "\n")+3)...)
+	return sk
 }
 
-func validateFields(skillPath, dirBase string, fields map[string]any) []Diagnostic {
-	var msgs []fieldMsg
-	msgs = append(msgs, unknownFields(fields)...)
-	msgs = append(msgs, validateName(fields, dirBase)...)
-	msgs = append(msgs, validateDescription(fields)...)
-	msgs = append(msgs, validateOptionalString(fields, "license")...)
-	msgs = append(msgs, validateCompatibility(fields)...)
-	msgs = append(msgs, validateMetadata(fields)...)
-	msgs = append(msgs, validateOptionalString(fields, "allowed-tools")...)
-	return toDiags(skillPath, msgs)
+// inFile turns a position in the frontmatter YAML into one in SKILL.md, where
+// a --- line comes first. A field that is not in the YAML has no position and
+// is reported on that --- line.
+func inFile(p position) position {
+	if p.line == 0 {
+		return position{1, 1}
+	}
+	return position{p.line + 1, max(p.col, 1)}
 }
 
-func unknownFields(fields map[string]any) []fieldMsg {
+func validateFields(dirBase string, fields map[string]any, nodes map[string]fieldNode) []finding {
+	var out []finding
+	out = append(out, unknownFields(fields)...)
+	out = append(out, validateName(fields, dirBase)...)
+	out = append(out, validateDescription(fields)...)
+	out = append(out, validateOptionalString(fields, "license")...)
+	out = append(out, validateCompatibility(fields)...)
+	out = append(out, validateMetadata(fields, nodes)...)
+	out = append(out, validateOptionalString(fields, "allowed-tools")...)
+	for i, f := range out {
+		node := nodes[f.field]
+		out[i].pos = node.value
+		if f.rule == RuleUnknownField {
+			out[i].pos = node.key
+		}
+		if f.rule == RuleFieldType {
+			out[i].hint = typeHint(f.field, fields[f.field], node.raw)
+		}
+	}
+	return out
+}
+
+// typeHint says how to make a value a string.
+func typeHint(key string, v any, raw string) string {
+	switch v := v.(type) {
+	case nil:
+		return "give " + code(key) + " a value, or delete the line"
+	case []any:
+		if key == "allowed-tools" {
+			return "write the tools as one string separated by spaces, such as `Bash Read`"
+		}
+		return "replace the list with one string"
+	case map[string]any:
+		return "replace the nested values with one string"
+	default:
+		if raw == "" {
+			raw = fmt.Sprint(v)
+		}
+		return fmt.Sprintf("quote %s so that YAML reads it as a string: %s", code(raw), code(key+`: "`+raw+`"`))
+	}
+}
+
+func unknownFields(fields map[string]any) []finding {
 	var keys []string
 	for k := range fields {
 		if _, ok := allowedFields[k]; !ok {
@@ -280,21 +430,29 @@ func unknownFields(fields map[string]any) []fieldMsg {
 		}
 	}
 	sort.Strings(keys)
-	msgs := make([]fieldMsg, len(keys))
-	for i, k := range keys {
-		msgs[i] = fieldMsg{k, "is not a known frontmatter field"}
+	known := make([]string, 0, len(allowedFields))
+	for k := range allowedFields {
+		known = append(known, k)
 	}
-	return msgs
+	out := make([]finding, len(keys))
+	for i, k := range keys {
+		hint := "delete " + code(k) + ", or move it under `metadata`"
+		if match := closest(k, known); match != "" {
+			hint = "did you mean " + code(match) + "?"
+		}
+		out[i] = finding{rule: RuleUnknownField, field: k, msg: "is not a known frontmatter field", hint: hint}
+	}
+	return out
 }
 
-func validateName(fields map[string]any, dirBase string) []fieldMsg {
+func validateName(fields map[string]any, dirBase string) []finding {
 	v, ok := fields["name"]
 	if !ok {
-		return []fieldMsg{{"name", "is required"}}
+		return []finding{{rule: RuleEmptyField, field: "name", msg: "is required", hint: "add " + code("name: "+dirBase)}}
 	}
 	s, ok := v.(string)
 	if !ok {
-		return []fieldMsg{{"name", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
+		return []finding{{rule: RuleFieldType, field: "name", msg: fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
 	// Length and the directory match use the trimmed value. Padding
 	// around an otherwise valid name is not a different name.
@@ -303,29 +461,55 @@ func validateName(fields map[string]any, dirBase string) []fieldMsg {
 	trimmed := strings.TrimSpace(s)
 	n := utf8.RuneCountInString(trimmed)
 	if n < minNameLen {
-		return []fieldMsg{{"name", "must be a non-empty string"}}
+		return []finding{{rule: RuleEmptyField, field: "name", msg: "must be a non-empty string", hint: "set it to the folder name, " + code(dirBase)}}
 	}
-	var msgs []fieldMsg
+	formatHint := "use words of a-z and 0-9 joined by single hyphens, such as `pdf-processing`"
+	if fixed := slug(trimmed); fixed != "" && fixed != trimmed && n <= maxNameLen {
+		formatHint = "rename it to " + code(fixed)
+	}
+	var out []finding
+	badFormat := func(msg, hint string) {
+		out = append(out, finding{rule: RuleNameFormat, field: "name", msg: msg, hint: hint})
+	}
 	if n > maxNameLen {
-		msgs = append(msgs, fieldMsg{"name", fmt.Sprintf("must be at most %d characters (got %d)", maxNameLen, n)})
+		badFormat(fmt.Sprintf("must be at most %d characters (got %d)", maxNameLen, n), "shorten the name and rename the folder to match")
 	}
 	// https://agentskills.io/specification#name-field
 	// "Must not start or end with a hyphen (`-`)".
 	// "Must not contain consecutive hyphens (`--`)".
 	if strings.HasPrefix(trimmed, "-") || strings.HasSuffix(trimmed, "-") {
-		msgs = append(msgs, fieldMsg{"name", "must not start or end with a hyphen"})
+		badFormat("must not start or end with a hyphen", formatHint)
 	}
 	if strings.Contains(trimmed, "--") {
-		msgs = append(msgs, fieldMsg{"name", "must not contain consecutive hyphens"})
+		badFormat("must not contain consecutive hyphens", formatHint)
 	}
 	// Allowed set from the same section: a-z, 0-9, and "-".
 	if !asciiNameChars(trimmed) {
-		msgs = append(msgs, fieldMsg{"name", "must contain only lowercase letters, digits, and hyphens"})
+		badFormat("must contain only lowercase letters, digits, and hyphens", formatHint)
 	}
 	if trimmed != dirBase {
-		msgs = append(msgs, fieldMsg{"name", fmt.Sprintf("directory name %q must match skill name %q", dirBase, trimmed)})
+		out = append(out, finding{
+			rule: RuleNameDirectory, field: "name",
+			msg:  fmt.Sprintf("directory name %q must match skill name %q", dirBase, trimmed),
+			hint: "rename the folder or change `name` so that both are the same",
+		})
 	}
-	return msgs
+	if _, vague := vagueNames[trimmed]; vague {
+		out = append(out, finding{
+			rule: RuleVagueName, field: "name",
+			msg:  fmt.Sprintf("%q does not say what the skill does", trimmed),
+			hint: "name the task, such as `pdf-processing` or `analyze-spreadsheets`",
+		})
+	}
+	return out
+}
+
+// slug is the closest valid name, or "" when nothing in s is usable.
+func slug(s string) string {
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !asciiNameChars(string(r)) || r == '-'
+	})
+	return strings.Join(words, "-")
 }
 
 func asciiNameChars(name string) bool {
@@ -344,26 +528,51 @@ func asciiNameChars(name string) bool {
 	return true
 }
 
-func validateDescription(fields map[string]any) []fieldMsg {
+func validateDescription(fields map[string]any) []finding {
+	const example = "say what the skill does and when to use it, such as `Extracts text from PDF files. Use when the user mentions PDFs.`"
 	v, ok := fields["description"]
 	if !ok {
-		return []fieldMsg{{"description", "is required"}}
+		return []finding{{rule: RuleEmptyField, field: "description", msg: "is required", hint: example}}
 	}
 	s, ok := v.(string)
 	if !ok {
-		return []fieldMsg{{"description", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
+		return []finding{{rule: RuleFieldType, field: "description", msg: fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
 	// "Non-empty" (frontmatter table) is the trimmed string. skills-ref
 	// uses the same split: strip() for emptiness, len() for the cap.
 	if strings.TrimSpace(s) == "" {
-		return []fieldMsg{{"description", "must be a non-empty string"}}
+		return []finding{{rule: RuleEmptyField, field: "description", msg: "must be a non-empty string", hint: example}}
 	}
 	// Raw YAML string, in Unicode code points. Not trimmed, not bytes,
 	// not UTF-16 code units. https://agentskills.io/specification#description-field
 	if n := utf8.RuneCountInString(s); n > maxDescriptionLen {
-		return []fieldMsg{{"description", fmt.Sprintf("must be at most %d characters (got %d)", maxDescriptionLen, n)}}
+		return []finding{{
+			rule: RuleFieldLength, field: "description",
+			msg:  fmt.Sprintf("must be at most %d characters (got %d)", maxDescriptionLen, n),
+			hint: "keep what the skill does and when to use it, and move the rest into the body",
+		}}
+	}
+	if terse(s) {
+		return []finding{{
+			rule: RuleTerseDescription, field: "description",
+			msg:  "is too short to tell an agent when to use the skill",
+			hint: example,
+		}}
 	}
 	return nil
+}
+
+// terse reports a description that is short in both words and characters.
+// Scripts such as Chinese, Japanese, and Thai do not put spaces between words,
+// so each of their characters counts as a word.
+func terse(description string) bool {
+	words := len(strings.Fields(description))
+	for _, r := range description {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) {
+			words++
+		}
+	}
+	return words < minDescriptionWords && utf8.RuneCountInString(description) < minDescriptionLen
 }
 
 // validateOptionalString checks license and allowed-tools when present.
@@ -375,29 +584,29 @@ func validateDescription(fields map[string]any) []fieldMsg {
 // (https://agentskills.io/specification#allowed-tools-field). A blank
 // value is not that list. Claude Code also accepts a YAML list; the
 // spec requires a string, so a list is rejected.
-func validateOptionalString(fields map[string]any, key string) []fieldMsg {
+func validateOptionalString(fields map[string]any, key string) []finding {
 	v, ok := fields[key]
 	if !ok {
 		return nil
 	}
 	s, ok := v.(string)
 	if !ok {
-		return []fieldMsg{{key, fmt.Sprintf("must be a string (got %s)", describeType(v))}}
+		return []finding{{rule: RuleFieldType, field: key, msg: fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
 	if strings.TrimSpace(s) == "" {
-		return []fieldMsg{{key, "must be a non-empty string"}}
+		return []finding{{rule: RuleEmptyField, field: key, msg: "must be a non-empty string", hint: "give " + code(key) + " a value, or delete the line"}}
 	}
 	return nil
 }
 
-func validateCompatibility(fields map[string]any) []fieldMsg {
+func validateCompatibility(fields map[string]any) []finding {
 	v, ok := fields["compatibility"]
 	if !ok {
 		return nil
 	}
 	s, ok := v.(string)
 	if !ok {
-		return []fieldMsg{{"compatibility", fmt.Sprintf("must be a string (got %s)", describeType(v))}}
+		return []finding{{rule: RuleFieldType, field: "compatibility", msg: fmt.Sprintf("must be a string (got %s)", describeType(v))}}
 	}
 	// Raw Unicode code points, including spaces. The spec's minimum is
 	// one character, not one non-whitespace character.
@@ -405,10 +614,18 @@ func validateCompatibility(fields map[string]any) []fieldMsg {
 	// "Must be 1-500 characters if provided".
 	n := utf8.RuneCountInString(s)
 	if n < minCompatibilityLen {
-		return []fieldMsg{{"compatibility", fmt.Sprintf("must be at least %d character (got %d)", minCompatibilityLen, n)}}
+		return []finding{{
+			rule: RuleEmptyField, field: "compatibility",
+			msg:  fmt.Sprintf("must be at least %d character (got %d)", minCompatibilityLen, n),
+			hint: "give `compatibility` a value, or delete the line",
+		}}
 	}
 	if n > maxCompatibilityLen {
-		return []fieldMsg{{"compatibility", fmt.Sprintf("must be at most %d characters (got %d)", maxCompatibilityLen, n)}}
+		return []finding{{
+			rule: RuleFieldLength, field: "compatibility",
+			msg:  fmt.Sprintf("must be at most %d characters (got %d)", maxCompatibilityLen, n),
+			hint: "list only what the skill needs to run, and move the rest into the body",
+		}}
 	}
 	return nil
 }
@@ -416,30 +633,36 @@ func validateCompatibility(fields map[string]any) []fieldMsg {
 // validateMetadata checks the optional metadata map.
 // https://agentskills.io/specification#metadata-field
 // "A map from string keys to string values".
-func validateMetadata(fields map[string]any) []fieldMsg {
+func validateMetadata(fields map[string]any, nodes map[string]fieldNode) []finding {
 	v, ok := fields["metadata"]
 	if !ok {
 		return nil
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return []fieldMsg{{"metadata", fmt.Sprintf("must be a mapping of strings (got %s)", describeType(v))}}
+		return []finding{{
+			rule: RuleMetadataValue, field: "metadata",
+			msg:  fmt.Sprintf("must be a mapping of strings (got %s)", describeType(v)),
+			hint: "put `key: value` lines under `metadata`, or delete it",
+		}}
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var msgs []fieldMsg
+	var out []finding
 	for _, k := range keys {
 		if _, isString := m[k].(string); !isString {
-			msgs = append(msgs, fieldMsg{
-				"metadata." + k,
-				fmt.Sprintf("must be a string (got %s)", describeType(m[k])),
+			field := "metadata." + k
+			out = append(out, finding{
+				rule: RuleMetadataValue, field: field,
+				msg:  fmt.Sprintf("must be a string (got %s)", describeType(m[k])),
+				hint: typeHint(k, m[k], nodes[field].raw),
 			})
 		}
 	}
-	return msgs
+	return out
 }
 
 func describeType(v any) string {

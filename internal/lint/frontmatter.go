@@ -2,9 +2,10 @@ package lint
 
 import (
 	"errors"
-	"fmt"
 	"io"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,6 +24,24 @@ var (
 	errUnclosedFrontmatter = errors.New("frontmatter is not closed (missing closing ---)")
 	errFrontmatterTooDeep  = errors.New("frontmatter is too deeply nested")
 )
+
+// yamlError is a frontmatter failure at a known place in the raw YAML.
+type yamlError struct {
+	msg  string
+	hint string
+	pos  position
+}
+
+func (e *yamlError) Error() string { return e.msg }
+
+// fieldNode is where one field sits in the raw YAML.
+type fieldNode struct {
+	key   position
+	value position
+	// raw is the source text of a plain scalar, such as 1.0 for a float that
+	// prints as 1.
+	raw string
+}
 
 // extractFrontmatter splits a SKILL.md into YAML frontmatter and body.
 // The closing delimiter is a line that is "---", optionally with trailing
@@ -93,55 +112,125 @@ func splitLine(s string) (line, rest string, foundNL bool) {
 }
 
 // decodeFrontmatter parses frontmatter YAML into a field map.
+// nodes holds the position of each field, with metadata entries under
+// "metadata.<key>". Lines count from the start of raw.
 // problems are structural issues that name a field (duplicate keys).
 // err is a single failure that prevents field validation (syntax, shape, depth).
-func decodeFrontmatter(raw string) (map[string]any, []fieldMsg, error) {
+func decodeFrontmatter(raw string) (fields map[string]any, nodes map[string]fieldNode, problems []finding, err error) {
 	if strings.TrimSpace(raw) == "" {
-		return map[string]any{}, nil, nil
+		return map[string]any{}, nil, nil, nil
 	}
 	if frontmatterTooDeep(raw) {
-		return nil, nil, errFrontmatterTooDeep
+		return nil, nil, nil, errFrontmatterTooDeep
 	}
 	dec := yaml.NewDecoder(strings.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		if err == io.EOF {
-			return map[string]any{}, nil, nil
+			return map[string]any{}, nil, nil, nil
 		}
-		return nil, nil, fmt.Errorf("malformed YAML in frontmatter: %s", oneLine(err))
+		return nil, nil, nil, malformedYAML(raw, err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err == nil {
-		return nil, nil, errors.New("frontmatter contains multiple YAML documents")
+		return nil, nil, nil, &yamlError{
+			msg:  "frontmatter contains multiple YAML documents",
+			hint: "keep one YAML document between the --- lines",
+			pos:  nodePos(&extra),
+		}
 	} else if err != io.EOF {
-		return nil, nil, fmt.Errorf("malformed YAML in frontmatter: %s", oneLine(err))
+		return nil, nil, nil, malformedYAML(raw, err)
 	}
 
 	root := documentRoot(&doc)
 	if root == nil || (root.Kind == yaml.ScalarNode && root.Tag == "!!null") {
-		return map[string]any{}, nil, nil
+		return map[string]any{}, nil, nil, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, nil, errors.New("frontmatter must be a YAML mapping")
-	}
-	if hasNonStringKey(root) {
-		return nil, nil, errors.New("frontmatter keys must be strings")
-	}
-	if dups := duplicateFields(root); len(dups) > 0 {
-		msgs := make([]fieldMsg, len(dups))
-		for i, field := range dups {
-			msgs[i] = fieldMsg{field, "is duplicated"}
+		return nil, nil, nil, &yamlError{
+			msg:  "frontmatter must be a YAML mapping",
+			hint: "write the frontmatter as `key: value` lines",
+			pos:  nodePos(root),
 		}
-		return nil, msgs, nil
 	}
-	var fields map[string]any
+	if key := nonStringKey(root); key != nil {
+		return nil, nil, nil, &yamlError{
+			msg:  "frontmatter keys must be strings",
+			hint: "use a plain word as the key, or put quotes around it",
+			pos:  nodePos(key),
+		}
+	}
+	nodes = fieldNodes(root)
+	if dups := duplicateFields(root); len(dups) > 0 {
+		return nil, nodes, dups, nil
+	}
 	if err := root.Decode(&fields); err != nil {
-		return nil, nil, fmt.Errorf("malformed YAML in frontmatter: %s", oneLine(err))
+		return nil, nil, nil, malformedYAML(raw, err)
 	}
 	if fields == nil {
 		fields = map[string]any{}
 	}
-	return fields, nil, nil
+	return fields, nodes, nil, nil
+}
+
+var yamlErrorLine = regexp.MustCompile(`^(?:yaml: )?(?:unmarshal errors: )?line (\d+): `)
+
+// yaml.v3 counts lines from zero in parser errors and from one in scanner
+// errors. These are the parser's messages.
+var yamlParserError = regexp.MustCompile(`^did not find expected (?:key|node content|'-' indicator|',' or|<)`)
+
+// malformedYAML moves the line number out of a yaml.v3 message. It counts from
+// the top of the YAML, so it would contradict the finding's own location.
+func malformedYAML(raw string, err error) error {
+	msg := oneLine(err)
+	line := 1
+	if m := yamlErrorLine.FindStringSubmatch(msg); m != nil {
+		line, _ = strconv.Atoi(m[1])
+		msg = msg[len(m[0]):]
+		if yamlParserError.MatchString(msg) {
+			line++
+		}
+	}
+	line = min(max(line, 1), max(strings.Count(raw, "\n"), 1))
+	return &yamlError{
+		msg:  "malformed YAML in frontmatter: " + strings.TrimPrefix(msg, "yaml: "),
+		hint: "check the indentation, and put quotes around a value that contains `: `, `#`, or brackets",
+		pos:  position{line, 1},
+	}
+}
+
+func nodePos(n *yaml.Node) position {
+	return position{n.Line, n.Column}
+}
+
+// fieldNodes records where each top-level field and metadata entry is. The
+// first occurrence of a duplicated key wins.
+func fieldNodes(root *yaml.Node) map[string]fieldNode {
+	nodes := map[string]fieldNode{}
+	var walk func(n *yaml.Node, prefix string)
+	walk = func(n *yaml.Node, prefix string) {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, value := concrete(n.Content[i]), concrete(n.Content[i+1])
+			if key == nil || value == nil || key.Tag == "!!merge" {
+				continue
+			}
+			name := prefix + key.Value
+			if _, ok := nodes[name]; ok {
+				continue
+			}
+			// An alias is reported where it is used, not where it points.
+			node := fieldNode{key: nodePos(n.Content[i]), value: nodePos(n.Content[i+1])}
+			if value.Kind == yaml.ScalarNode {
+				node.raw = value.Value
+			}
+			nodes[name] = node
+			if prefix == "" && key.Value == "metadata" && value.Kind == yaml.MappingNode {
+				walk(value, "metadata.")
+			}
+		}
+	}
+	walk(root, "")
+	return nodes
 }
 
 func documentRoot(n *yaml.Node) *yaml.Node {
@@ -161,68 +250,69 @@ func concrete(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-func hasNonStringKey(n *yaml.Node) bool {
-	n = concrete(n)
-	if n == nil || n.Kind != yaml.MappingNode {
-		return false
+// nonStringKey returns the first key of the frontmatter, or of its metadata
+// map, that is not a string.
+func nonStringKey(root *yaml.Node) *yaml.Node {
+	if bad := badKey(root); bad != nil {
+		return bad
 	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if k := concrete(root.Content[i]); k == nil || k.Value != "metadata" {
+			continue
+		}
+		// One level only. An alias can make metadata contain itself.
+		if child := concrete(root.Content[i+1]); child != nil && child.Kind == yaml.MappingNode {
+			if bad := badKey(child); bad != nil {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
+func badKey(n *yaml.Node) *yaml.Node {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := concrete(n.Content[i])
 		if k == nil || k.Tag == "!!merge" {
 			continue
 		}
 		if k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
-			return true
-		}
-		if k.Value == "metadata" {
-			child := concrete(n.Content[i+1])
-			if child != nil && child.Kind == yaml.MappingNode && hasNonStringKey(child) {
-				return true
-			}
+			return n.Content[i]
 		}
 	}
-	return false
+	return nil
 }
 
-func duplicateFields(n *yaml.Node) []string {
-	n = concrete(n)
-	if n == nil || n.Kind != yaml.MappingNode {
-		return nil
-	}
-	out := dupInMapping(n, "")
-	sort.Strings(out)
+// duplicateFields reports each repeated key once, at its second occurrence.
+func duplicateFields(root *yaml.Node) []finding {
+	out := dupInMapping(root, "")
+	sort.Slice(out, func(i, j int) bool { return out[i].field < out[j].field })
 	return out
 }
 
-func dupInMapping(n *yaml.Node, prefix string) []string {
-	seen := map[string]struct{}{}
-	dupSet := map[string]struct{}{}
-	var nested []string
+func dupInMapping(n *yaml.Node, prefix string) []finding {
+	seen := map[string]int{}
+	var out []finding
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := concrete(n.Content[i])
 		if k == nil || k.Tag == "!!merge" || k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
 			continue
 		}
-		full := k.Value
-		if prefix != "" {
-			full = prefix + "." + k.Value
+		seen[k.Value]++
+		if seen[k.Value] == 2 {
+			out = append(out, finding{
+				rule: RuleDuplicateField, field: prefix + k.Value, msg: "is duplicated",
+				hint: "keep one " + code(k.Value) + " line and delete the others",
+				pos:  nodePos(n.Content[i]),
+			})
 		}
-		if _, ok := seen[k.Value]; ok {
-			dupSet[full] = struct{}{}
-		}
-		seen[k.Value] = struct{}{}
 		if prefix == "" && k.Value == "metadata" {
 			child := concrete(n.Content[i+1])
 			if child != nil && child.Kind == yaml.MappingNode {
-				nested = append(nested, dupInMapping(child, "metadata")...)
+				out = append(out, dupInMapping(child, "metadata.")...)
 			}
 		}
 	}
-	out := make([]string, 0, len(dupSet)+len(nested))
-	for field := range dupSet {
-		out = append(out, field)
-	}
-	out = append(out, nested...)
 	return out
 }
 

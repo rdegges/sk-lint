@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rdegges/sk-lint/internal/lint"
+	"github.com/rdegges/sk-lint/internal/report"
 )
 
 const verifyUsage = "usage: sk-lint verify --harness <name> <path>"
@@ -120,27 +121,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	abs, err := filepath.Abs(req.path)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: cannot read path: %s\n", req.path, err)
-		return 1
-	}
-
-	failed := false
 	diags := lint.Lint(req.path)
-	if len(diags) == 0 {
-		fmt.Fprintf(stdout, "%s: ok\n", abs)
-	} else {
-		failed = true
-		for _, d := range diags {
-			fmt.Fprintln(stderr, d.String())
-		}
-	}
-
-	// A missing path cannot be staged into a harness. Other lint failures
-	// still go through Layer 2 so Claude-specific findings are visible.
-	if pathMissing(diags) {
+	// A path that is not a skill folder cannot be staged into a harness.
+	// Other lint failures still go through Layer 2 so harness-specific
+	// findings are visible.
+	if notASkillPath(diags) {
+		report.Findings(stderr, diags)
 		return 1
+	}
+	// Warnings do not fail the run, so they stay off stderr like every other
+	// line of a passing verify.
+	abs := lint.SkillDir(req.path)
+	errs, _ := lint.Count(diags)
+	failed := errs > 0
+	if failed {
+		report.Findings(stderr, diags)
+	} else {
+		report.Findings(stdout, diags)
+		fmt.Fprintf(stdout, "%s: ok\n", abs)
 	}
 
 	for _, name := range req.names {
@@ -163,9 +161,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func pathMissing(diags []lint.Diagnostic) bool {
+func notASkillPath(diags []lint.Diagnostic) bool {
 	for _, d := range diags {
-		if d.Msg == "path does not exist" || d.Msg == "path is required" || d.Msg == "not a directory" || d.Msg == "broken symlink" {
+		if d.Rule == lint.RulePath {
 			return true
 		}
 	}

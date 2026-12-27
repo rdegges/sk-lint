@@ -12,20 +12,106 @@ From the repo root:
 go build -o sk-lint .
 ```
 
-Lint one skill folder:
+## Lint
 
 ```
-./sk-lint lint path/to/skill
+./sk-lint lint path/to/skill            # one skill folder
+./sk-lint lint path/to/skill/SKILL.md   # the same skill, by file
+./sk-lint lint .                        # every skill in a repository
 ```
-
-`lint` reads `SKILL.md` in that folder. It checks the YAML frontmatter for
-`name` and `description`, checks `name` against the Agent Skills rules
-(lowercase letters, digits, hyphens, 1-64 characters, no leading, trailing,
-or consecutive hyphens), and checks that the folder name matches `name`.
-A clean skill exits 0. Problems, a missing path, and bad usage exit non-zero.
 
 `lint` is Layer 1: fast, static, and happy to run with no other tools
-installed.
+installed. A finding has a location, a severity, a rule ID, and a hint:
+
+```
+/repo/skills/pdf-tools/SKILL.md:5:12: error SK110: field "metadata.version": must be a string (got float)
+    hint: quote `1.0` so that YAML reads it as a string: `version: "1.0"`
+```
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | No errors. There may be warnings. |
+| 1 | At least one error. A path that does not exist and a folder without skills are errors. |
+| 2 | Bad usage, such as an unknown flag or format. |
+
+### Rules
+
+Errors break the [Agent Skills spec](https://agentskills.io/specification), so
+a harness can reject the skill. Warnings are advice. The rules are
+the portable baseline that every harness shares. No harness-specific rule runs
+by default.
+
+| ID | Name | Severity | What it checks |
+| --- | --- | --- | --- |
+| `SK001` | `unreadable-path` | error | The path does not exist, cannot be read, or is not a skill |
+| `SK002` | `missing-skill-file` | error | No SKILL.md was found, or its name has the wrong case |
+| `SK003` | `unreadable-skill-file` | error | SKILL.md is a broken link, is not a regular file, or cannot be read |
+| `SK004` | `skill-file-too-large` | error | SKILL.md is larger than 1 MiB |
+| `SK101` | `missing-frontmatter` | error | The YAML frontmatter is missing or not closed |
+| `SK102` | `invalid-frontmatter` | error | The frontmatter is not one valid YAML mapping with string keys |
+| `SK103` | `duplicate-field` | error | A frontmatter key appears more than once |
+| `SK104` | `unknown-field` | error | A frontmatter key is not in the Agent Skills spec |
+| `SK105` | `empty-field` | error | `name` or `description` is missing, or a field is blank |
+| `SK106` | `field-type` | error | A field that must be a string has another YAML type |
+| `SK107` | `name-format` | error | `name` is not 1-64 lowercase letters, digits, and single hyphens |
+| `SK108` | `name-directory-mismatch` | error | `name` does not match the skill's directory name |
+| `SK109` | `field-length` | error | `description` or `compatibility` is too long |
+| `SK110` | `metadata-value` | error | `metadata` is not a map of strings to strings |
+| `SK111` | `vague-name` | warning | `name` is a generic word such as `helper` or `utils` |
+| `SK112` | `terse-description` | warning | `description` is too short to say what the skill does and when to use it |
+| `SK201` | `broken-link` | warning | A relative Markdown link points at a file that does not exist |
+| `SK202` | `missing-file-reference` | warning | The body mentions a `scripts/`, `references/`, or `assets/` file that does not exist |
+| `SK203` | `body-too-long` | warning | The body is longer than 500 lines |
+| `SK301` | `duplicate-skill-name` | warning | Two skills found in one scan have the same name |
+
+IDs are stable. A rule keeps its ID, and an ID is never reused.
+
+`SK201` skips URLs, anchors, absolute paths, and links inside code. `SK202`
+reads code too, because that is where most skills name their scripts. Both skip
+placeholders such as `scripts/<name>.py`. A path that is both a broken link and
+a mention is reported once, as `SK201`.
+
+### Scanning a repository
+
+`lint` searches the folder you give it and every folder below it for `SKILL.md`,
+with these limits:
+
+- In `.claude`, `.agents`, `.cursor`, `.github`, `.codex`, `.grok`, `.opencode`,
+  and `.pi`, it only searches `skills/`. It skips other hidden folders.
+- It skips `node_modules` and `vendor`.
+- It skips `scripts/`, `references/`, and `assets/` inside a skill, where a
+  `SKILL.md` is a template or an example.
+- It follows a folder symlink that leads to a skill, and one that stands in for
+  `skills/` in the folders above. A skill that several links lead to is linted
+  once.
+
+Two different skills with the same name get a `SK301` warning.
+
+### Output formats
+
+```
+./sk-lint lint . --format text     # the default
+./sk-lint lint . --format json
+./sk-lint lint . --format github
+./sk-lint lint . --format sarif > sk-lint.sarif
+```
+
+- `text` prints findings to stderr when there are errors, and to stdout when
+  there are only warnings. The other formats always use stdout.
+- `json` is one object with `schema_version`, `path`, `skills`, `errors`,
+  `warnings`, and `findings`. A finding has `rule_id`, `severity`, `file`,
+  `line`, `column`, `field`, `message`, `hint`, and `spec_url`. `line` and
+  `column` start at 1, and are `null` when the finding is about a whole file or
+  folder.
+- `github` prints
+  [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands),
+  which GitHub Actions shows as annotations on a pull request.
+- `sarif` is SARIF 2.1.0, for GitHub code scanning and other viewers.
+
+Except in `text`, file paths are relative to `GITHUB_WORKSPACE` or the working
+directory when the file is inside one of them.
 
 ## Verify with a live harness
 
@@ -36,6 +122,9 @@ CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 ./sk-lint verify --harness claude path/to/skill
 ./sk-lint verify --harness=claude path/to/skill
 ```
+
+`verify` takes one skill, as a folder or a `SKILL.md`. It does not scan a
+repository.
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
 harness this build knows about. Today that list is `claude`, `codex`, `cursor`, `opencode`, and `pi`.
@@ -50,7 +139,7 @@ harness CLI version when it reports one:
 | `not verified` | The harness ran, but cannot say whether the skill loaded. | Only with `--require` |
 | `not installed` | The harness CLI was not found. | If you named the harness, or with `--require` |
 
-Lint problems and bad usage also exit non-zero. `--harness all` skips harnesses
+Lint errors also exit 1, and bad usage exits 2. Lint warnings do not fail the run. `--harness all` skips harnesses
 that are not installed, so it can exit 0 without loading the skill anywhere.
 
 In CI, use `--require` to say which harnesses have to report `loaded`. It takes
@@ -229,7 +318,7 @@ check.
 You can also run it without building a binary:
 
 ```
-go run . lint path/to/skill
+go run . lint .
 go run . verify --harness claude path/to/skill
 go run . verify --harness codex path/to/skill
 go run . verify --harness cursor path/to/skill

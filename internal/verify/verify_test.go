@@ -37,7 +37,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func basicMD(name, desc string) string {
-	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n# %s\n", name, desc, name)
+	return fmt.Sprintf("---\nname: %s\ndescription: %s Use it in tests.\n---\n# %s\n", name, desc, name)
 }
 
 func skillDir(t *testing.T, name, content string) string {
