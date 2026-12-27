@@ -105,7 +105,16 @@ func fakeCursorInspect(trust, jsonOut bool) int {
 		return 1
 	}
 	skills := []map[string]any{}
-	if trust {
+	if os.Getenv("SK_LINT_FAKE_CURSOR_INSPECT") == "other" {
+		// Trusted, but only some unrelated skill was loaded.
+		skills = append(skills, map[string]any{
+			"name": "bundled-review",
+			"source": map[string]any{
+				"type": "project",
+				"path": filepath.Join(mustGetwd(), ".cursor", "skills", "bundled-review", "SKILL.md"),
+			},
+		})
+	} else if trust {
 		for _, skill := range findFakeCursorSkills(mustGetwd()) {
 			body, err := os.ReadFile(skill.file)
 			if err != nil {

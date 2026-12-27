@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -333,23 +334,30 @@ func parseCursorInspectJSON(stdout string) (cursorInspectReport, bool) {
 	return report, true
 }
 
+// cursorInspectListsSkill compares whole names: the name inspect lists, or the
+// skill's own folder. Looking for the folder anywhere in the path would match
+// a skill named "skills" or "work" against every other skill, because those
+// are also folders above it.
 func cursorInspectListsSkill(report cursorInspectReport, folder string) bool {
 	for _, skill := range report.Skills {
-		if skill.Name == folder {
-			return true
-		}
-		path := skill.Source.Path
-		if path == "" {
-			continue
-		}
-		if strings.Contains(path, string(os.PathSeparator)+folder+string(os.PathSeparator)) {
-			return true
-		}
-		if strings.Contains(filepath.ToSlash(path), "/"+folder+"/") {
+		if skill.Name == folder || cursorSkillFolder(skill.Source.Path) == folder {
 			return true
 		}
 	}
 	return false
+}
+
+// cursorSkillFolder is the name of the skill's own folder. source is the path
+// of the SKILL.md or of the folder.
+func cursorSkillFolder(source string) string {
+	if source == "" {
+		return ""
+	}
+	source = path.Clean(filepath.ToSlash(source))
+	if strings.EqualFold(path.Base(source), lint.SkillFileName) {
+		source = path.Dir(source)
+	}
+	return path.Base(source)
 }
 
 // checkCursorAgentCLI covers the legacy Cursor Agent CLI, which has no
