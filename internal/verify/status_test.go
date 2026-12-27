@@ -121,3 +121,18 @@ func TestVerifyRequireUsage(t *testing.T) {
 		}
 	}
 }
+
+// A SKILL.md path stands for its folder, and warnings do not fail the run.
+func TestVerifySkillFileAndWarnings(t *testing.T) {
+	useFakeCursor(t)
+	dir := skillDir(t, "warn-skill", "---\nname: warn-skill\ndescription: Helps with PDFs.\n---\n")
+	stdout, stderr, code := runVerify(t, "--harness", "cursor", filepath.Join(dir, "SKILL.md"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	for _, want := range []string{"warning SK112", dir + ": ok\n", "cursor 2.0.25: loaded\n"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("missing %q: %q", want, stdout)
+		}
+	}
+}

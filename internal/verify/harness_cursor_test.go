@@ -93,6 +93,51 @@ func TestVerifyCursorInspectFailure(t *testing.T) {
 	}
 }
 
+// Every staged path contains the folders "work", ".cursor", and "skills", so a
+// skill with one of those names used to count as loaded whenever inspect listed
+// any other skill.
+func TestVerifyCursorPathSegmentIsNotDiscovery(t *testing.T) {
+	useFakeCursor(t)
+	t.Setenv("SK_LINT_FAKE_CURSOR_INSPECT", "other")
+	for _, name := range []string{"work", "skills"} {
+		dir := skillDir(t, name, basicMD(name, "Shares its name with a parent folder."))
+		stdout, stderr, code := runVerify(t, "--harness", "cursor", dir)
+		if code != 1 || strings.Contains(stdout, "loaded") {
+			t.Fatalf("%s: code=%d stdout=%q stderr=%q", name, code, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "did not discover skill") || !strings.Contains(stderr, "inspect listed bundled-review") {
+			t.Fatalf("%s: stderr %q", name, stderr)
+		}
+	}
+}
+
+func TestCursorInspectListsSkill(t *testing.T) {
+	const file = "/home/user/work/.cursor/skills/pdf-tools/SKILL.md"
+	for _, tc := range []struct {
+		folder, name, path string
+		want               bool
+	}{
+		{"pdf-tools", "pdf-tools", "", true},
+		{"pdf-tools", "other-name", file, true},
+		{"pdf-tools", "", "/w/.cursor/skills/pdf-tools", true},
+		{"pdf-tools", "", "/w/.cursor/skills/pdf-tools/", true},
+		{"work", "pdf-tools", file, false},
+		{"skills", "pdf-tools", file, false},
+		{"home", "pdf-tools", file, false},
+		{"pdf", "pdf-tools", file, false},
+		{"tools", "pdf-tools", file, false},
+		{"SKILL.md", "pdf-tools", file, false},
+		{".", "", "", false},
+	} {
+		skill := cursorInspectSkill{Name: tc.name}
+		skill.Source.Path = tc.path
+		report := cursorInspectReport{Skills: []cursorInspectSkill{skill}}
+		if got := cursorInspectListsSkill(report, tc.folder); got != tc.want {
+			t.Errorf("folder %q in name %q path %q: got %v, want %v", tc.folder, tc.name, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestVerifyCursorAgentWithoutInspect(t *testing.T) {
 	useFakeCursor(t)
 	t.Setenv("SK_LINT_FAKE_CURSOR_NO_INSPECT", "1")

@@ -66,7 +66,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func basicMD(name, desc string) string {
-	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n# %s\n", name, desc, name)
+	return fmt.Sprintf("---\nname: %s\ndescription: %s Use it in tests.\n---\n# %s\n", name, desc, name)
 }
 
 func skillDir(t *testing.T, name, content string) string {
@@ -74,6 +74,10 @@ func skillDir(t *testing.T, name, content string) string {
 	dir := filepath.Join(t.TempDir(), name)
 	writeFile(t, filepath.Join(dir, "SKILL.md"), content)
 	return dir
+}
+
+func validateSkill(skillPath, dirBase, content string) []Diagnostic {
+	return checkSkill(skillPath, dirBase, content).diags
 }
 
 func mustAbs(t *testing.T, path string) string {
@@ -156,16 +160,16 @@ func TestLintValidShapes(t *testing.T) {
 		content string
 	}{
 		{name: "minimal", dir: "my-skill", content: basicMD("my-skill", "Does the thing when asked.")},
-		{name: "empty body", dir: "empty-body", content: "---\nname: empty-body\ndescription: No body here.\n---"},
+		{name: "empty body", dir: "empty-body", content: "---\nname: empty-body\ndescription: This one has no body.\n---"},
 		{name: "single letter", dir: "a", content: basicMD("a", "Short name.")},
-		{name: "digits", dir: "123", content: "---\nname: \"123\"\ndescription: Digits only.\n---\n"},
+		{name: "digits", dir: "123", content: "---\nname: \"123\"\ndescription: The name is only digits.\n---\n"},
 		{name: "hyphenated", dir: "a-b-c", content: basicMD("a-b-c", "Hyphens are fine.")},
 		{name: "yes is a yaml string", dir: "yes", content: basicMD("yes", "YAML 1.2 leaves yes as a string.")},
-		{name: "trimmed padding", dir: "my-skill", content: "---\nname: \" my-skill \"\ndescription: \" ok \"\n---\n"},
-		{name: "block scalar name", dir: "my-skill", content: "---\nname: |\n  my-skill\ndescription: From a block.\n---\n"},
+		{name: "trimmed padding", dir: "my-skill", content: "---\nname: \" my-skill \"\ndescription: \" Pads the name with spaces. \"\n---\n"},
+		{name: "block scalar name", dir: "my-skill", content: "---\nname: |\n  my-skill\ndescription: The name is a block scalar.\n---\n"},
 		{name: "quoted true", dir: "true", content: "---\nname: \"true\"\ndescription: Quoted so it stays a string.\n---\n"},
 		{name: "quoted date name", dir: "2024-01-01", content: "---\nname: \"2024-01-01\"\ndescription: A quoted date is a legal name.\n---\n"},
-		{name: "metadata empty map", dir: "meta-skill", content: "---\nname: meta-skill\ndescription: Empty metadata map.\nmetadata: {}\n---\n"},
+		{name: "metadata empty map", dir: "meta-skill", content: "---\nname: meta-skill\ndescription: The metadata map is empty.\nmetadata: {}\n---\n"},
 		{name: "quoted description with colon", dir: "colon-skill", content: "---\nname: colon-skill\ndescription: \"Use when: the user asks.\"\n---\n"},
 	}
 	for _, tc := range cases {
@@ -290,7 +294,7 @@ func TestLintNameFormat(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			content := fmt.Sprintf("---\nname: %q\ndescription: hi\n---\n", tc.value)
+			content := fmt.Sprintf("---\nname: %q\ndescription: Says hi when asked to.\n---\n", tc.value)
 			diags := validateSkill("SKILL.md", tc.dir, content)
 			mustCount(t, diags, tc.count)
 			mustContain(t, diags, tc.want...)
@@ -336,26 +340,26 @@ func TestLintDescriptionLength(t *testing.T) {
 
 func TestLintCompatibilityLength(t *testing.T) {
 	ok := strings.Repeat("你", 500)
-	content := fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %s\n---\n", ok)
+	content := fmt.Sprintf("---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: %s\n---\n", ok)
 	mustClean(t, validateSkill("SKILL.md", "my-skill", content))
 
 	too := strings.Repeat("你", 501)
-	content = fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %s\n---\n", too)
+	content = fmt.Sprintf("---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: %s\n---\n", too)
 	diags := validateSkill("SKILL.md", "my-skill", content)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "compatibility": must be at most 500 characters (got 501)`)
 
 	// Spaces are characters. "Must be 1-500 characters if provided"
 	// (https://agentskills.io/specification#compatibility-field).
-	mustClean(t, validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: hi\ncompatibility: \"   \"\n---\n"))
+	mustClean(t, validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: \"   \"\n---\n"))
 	spaces := strings.Repeat(" ", 500)
-	mustClean(t, validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %q\n---\n", spaces)))
+	mustClean(t, validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: %q\n---\n", spaces)))
 	tooSpaces := strings.Repeat(" ", 501)
-	diags = validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: hi\ncompatibility: %q\n---\n", tooSpaces))
+	diags = validateSkill("SKILL.md", "my-skill", fmt.Sprintf("---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: %q\n---\n", tooSpaces))
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "compatibility": must be at most 500 characters (got 501)`)
 
-	diags = validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: hi\ncompatibility: \"\"\n---\n")
+	diags = validateSkill("SKILL.md", "my-skill", "---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: \"\"\n---\n")
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "compatibility": must be at least 1 character (got 0)`)
 }
@@ -393,7 +397,7 @@ func TestLintRequiredAndEmpty(t *testing.T) {
 		},
 		{
 			name:  "missing name",
-			in:    "---\ndescription: hi\n---\n",
+			in:    "---\ndescription: Says hi when asked to.\n---\n",
 			want:  []string{`field "name": is required`},
 			count: 1,
 		},
@@ -438,33 +442,33 @@ func TestLintYAMLTypes(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"int name", "---\nname: 123\ndescription: hi\n---\n", `field "name": must be a string (got int)`},
-		{"leading zero int", "---\nname: 01\ndescription: hi\n---\n", `field "name": must be a string (got int)`},
-		{"bool name", "---\nname: true\ndescription: hi\n---\n", `field "name": must be a string (got bool)`},
-		{"float name", "---\nname: 1.5\ndescription: hi\n---\n", `field "name": must be a string (got float)`},
-		{"scientific float", "---\nname: 1e2\ndescription: hi\n---\n", `field "name": must be a string (got float)`},
-		{"inf", "---\nname: .inf\ndescription: hi\n---\n", `field "name": must be a string (got float)`},
-		{"list name", "---\nname:\n  - foo\ndescription: hi\n---\n", `field "name": must be a string (got list)`},
-		{"map name", "---\nname:\n  foo: bar\ndescription: hi\n---\n", `field "name": must be a string (got mapping)`},
-		{"timestamp name", "---\nname: 2024-01-01\ndescription: hi\n---\n", `field "name": must be a string (got timestamp)`},
+		{"int name", "---\nname: 123\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got int)`},
+		{"leading zero int", "---\nname: 01\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got int)`},
+		{"bool name", "---\nname: true\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got bool)`},
+		{"float name", "---\nname: 1.5\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got float)`},
+		{"scientific float", "---\nname: 1e2\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got float)`},
+		{"inf", "---\nname: .inf\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got float)`},
+		{"list name", "---\nname:\n  - foo\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got list)`},
+		{"map name", "---\nname:\n  foo: bar\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got mapping)`},
+		{"timestamp name", "---\nname: 2024-01-01\ndescription: Says hi when asked to.\n---\n", `field "name": must be a string (got timestamp)`},
 		{"int description", "---\nname: my-skill\ndescription: 42\n---\n", `field "description": must be a string (got int)`},
 		{"bool description", "---\nname: my-skill\ndescription: true\n---\n", `field "description": must be a string (got bool)`},
 		{"float description", "---\nname: my-skill\ndescription: 1.5\n---\n", `field "description": must be a string (got float)`},
 		{"timestamp description", "---\nname: my-skill\ndescription: 2024-01-01\n---\n", `field "description": must be a string (got timestamp)`},
 		{"list description", "---\nname: my-skill\ndescription:\n  - a\n  - b\n---\n", `field "description": must be a string (got list)`},
-		{"int license", "---\nname: my-skill\ndescription: hi\nlicense: 1\n---\n", `field "license": must be a string (got int)`},
-		{"empty license", "---\nname: my-skill\ndescription: hi\nlicense: \"\"\n---\n", `field "license": must be a non-empty string`},
-		{"int compatibility", "---\nname: my-skill\ndescription: hi\ncompatibility: 1\n---\n", `field "compatibility": must be a string (got int)`},
-		{"list allowed-tools", "---\nname: my-skill\ndescription: hi\nallowed-tools:\n  - Bash\n  - Read\n---\n", `field "allowed-tools": must be a string (got list)`},
-		{"empty allowed-tools", "---\nname: my-skill\ndescription: hi\nallowed-tools: \"  \"\n---\n", `field "allowed-tools": must be a non-empty string`},
-		{"metadata string", "---\nname: my-skill\ndescription: hi\nmetadata: hello\n---\n", `field "metadata": must be a mapping of strings (got string)`},
-		{"metadata null", "---\nname: my-skill\ndescription: hi\nmetadata:\n---\n", `field "metadata": must be a mapping of strings (got null)`},
-		{"metadata list", "---\nname: my-skill\ndescription: hi\nmetadata:\n  - a\n---\n", `field "metadata": must be a mapping of strings (got list)`},
-		{"metadata int value", "---\nname: my-skill\ndescription: hi\nmetadata:\n  version: 1\n---\n", `field "metadata.version": must be a string (got int)`},
-		{"metadata float value", "---\nname: my-skill\ndescription: hi\nmetadata:\n  version: 1.0\n---\n", `field "metadata.version": must be a string (got float)`},
-		{"metadata bool value", "---\nname: my-skill\ndescription: hi\nmetadata:\n  enabled: true\n---\n", `field "metadata.enabled": must be a string (got bool)`},
-		{"metadata null value", "---\nname: my-skill\ndescription: hi\nmetadata:\n  author:\n---\n", `field "metadata.author": must be a string (got null)`},
-		{"metadata nested map", "---\nname: my-skill\ndescription: hi\nmetadata:\n  author:\n    name: ada\n---\n", `field "metadata.author": must be a string (got mapping)`},
+		{"int license", "---\nname: my-skill\ndescription: Says hi when asked to.\nlicense: 1\n---\n", `field "license": must be a string (got int)`},
+		{"empty license", "---\nname: my-skill\ndescription: Says hi when asked to.\nlicense: \"\"\n---\n", `field "license": must be a non-empty string`},
+		{"int compatibility", "---\nname: my-skill\ndescription: Says hi when asked to.\ncompatibility: 1\n---\n", `field "compatibility": must be a string (got int)`},
+		{"list allowed-tools", "---\nname: my-skill\ndescription: Says hi when asked to.\nallowed-tools:\n  - Bash\n  - Read\n---\n", `field "allowed-tools": must be a string (got list)`},
+		{"empty allowed-tools", "---\nname: my-skill\ndescription: Says hi when asked to.\nallowed-tools: \"  \"\n---\n", `field "allowed-tools": must be a non-empty string`},
+		{"metadata string", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata: hello\n---\n", `field "metadata": must be a mapping of strings (got string)`},
+		{"metadata null", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n---\n", `field "metadata": must be a mapping of strings (got null)`},
+		{"metadata list", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  - a\n---\n", `field "metadata": must be a mapping of strings (got list)`},
+		{"metadata int value", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  version: 1\n---\n", `field "metadata.version": must be a string (got int)`},
+		{"metadata float value", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  version: 1.0\n---\n", `field "metadata.version": must be a string (got float)`},
+		{"metadata bool value", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  enabled: true\n---\n", `field "metadata.enabled": must be a string (got bool)`},
+		{"metadata null value", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  author:\n---\n", `field "metadata.author": must be a string (got null)`},
+		{"metadata nested map", "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  author:\n    name: ada\n---\n", `field "metadata.author": must be a string (got mapping)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -480,7 +484,7 @@ func TestLintYAMLTypes(t *testing.T) {
 }
 
 func TestLintMetadataValueOrder(t *testing.T) {
-	in := "---\nname: my-skill\ndescription: hi\nmetadata:\n  zeta: 1\n  alpha: true\n---\n"
+	in := "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  zeta: 1\n  alpha: true\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 2)
 	if diags[0].Field != "metadata.alpha" || diags[1].Field != "metadata.zeta" {
@@ -489,7 +493,7 @@ func TestLintMetadataValueOrder(t *testing.T) {
 }
 
 func TestLintUnknownFields(t *testing.T) {
-	in := "---\nzeta: 1\nalpha: 2\nname: my-skill\ndescription: hi\n---\n"
+	in := "---\nzeta: 1\nalpha: 2\nname: my-skill\ndescription: Says hi when asked to.\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 2)
 	if diags[0].Field != "alpha" || diags[1].Field != "zeta" {
@@ -497,7 +501,7 @@ func TestLintUnknownFields(t *testing.T) {
 	}
 	mustContain(t, diags, "is not a known frontmatter field")
 
-	in = "---\nName: my-skill\ndescription: hi\n---\n"
+	in = "---\nName: my-skill\ndescription: Says hi when asked to.\n---\n"
 	diags = validateSkill("SKILL.md", "my-skill", in)
 	mustContain(t, diags, `field "Name": is not a known frontmatter field`, `field "name": is required`)
 	mustNotContain(t, diags, "must match")
@@ -511,20 +515,20 @@ func TestLintUnknownFields(t *testing.T) {
 		`field "description": is required`,
 	)
 
-	in = "---\nallowed_tools: Bash\nname: my-skill\ndescription: hi\n---\n"
+	in = "---\nallowed_tools: Bash\nname: my-skill\ndescription: Says hi when asked to.\n---\n"
 	diags = validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "allowed_tools"`)
 }
 
 func TestLintDuplicates(t *testing.T) {
-	in := "---\nname: good-name\nname: my-skill\ndescription: hi\n---\n"
+	in := "---\nname: good-name\nname: my-skill\ndescription: Says hi when asked to.\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "name": is duplicated`)
 	mustNotContain(t, diags, "must match", "lowercase")
 
-	in = "---\nname: my-skill\ndescription: hi\nmetadata:\n  author: a\n  author: b\n---\n"
+	in = "---\nname: my-skill\ndescription: Says hi when asked to.\nmetadata:\n  author: a\n  author: b\n---\n"
 	diags = validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, `field "metadata.author": is duplicated`)
@@ -538,12 +542,12 @@ func TestLintParseErrorsAreExclusive(t *testing.T) {
 		skip string
 	}{
 		{"missing", "hello\n", "missing YAML frontmatter", "is required"},
-		{"unclosed", "---\nname: my-skill\ndescription: hi\n", "not closed", "is required"},
-		{"malformed", "---\nname: [unterminated\ndescription: hi\n---\n", "malformed YAML in frontmatter", "is required"},
+		{"unclosed", "---\nname: my-skill\ndescription: Says hi when asked to.\n", "not closed", "is required"},
+		{"malformed", "---\nname: [unterminated\ndescription: Says hi when asked to.\n---\n", "malformed YAML in frontmatter", "is required"},
 		{"list", "---\n- just\n- a\n- list\n---\n", "frontmatter must be a YAML mapping", "is required"},
 		{"scalar", "---\nhello\n---\n", "frontmatter must be a YAML mapping", "is required"},
 		{"number", "---\n42\n---\n", "frontmatter must be a YAML mapping", "is required"},
-		{"too deep", "---\nname: " + strings.Repeat("{", 50) + "a: b" + strings.Repeat("}", 50) + "\ndescription: hi\n---\n", "too deeply nested", "is required"},
+		{"too deep", "---\nname: " + strings.Repeat("{", 50) + "a: b" + strings.Repeat("}", 50) + "\ndescription: Says hi when asked to.\n---\n", "too deeply nested", "is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -568,7 +572,7 @@ func TestLintCRLFAndBOM(t *testing.T) {
 	dir := skillDir(t, "nasty-valid", nasty)
 	mustClean(t, Lint(dir))
 
-	cr := "---\rname: mac-skill\rdescription: Old Mac newlines.\r---\r# hi\r"
+	cr := "---\rname: mac-skill\rdescription: Uses old Mac newlines.\r---\r# hi\r"
 	dir = skillDir(t, "mac-skill", cr)
 	mustClean(t, Lint(dir))
 
@@ -589,10 +593,10 @@ func TestLintCombinedProblems(t *testing.T) {
 	diags := Lint(dir)
 	skill := filepath.Join(mustAbs(t, dir), "SKILL.md")
 	want := strings.Join([]string{
-		fmt.Sprintf("%s: field \"extra\": is not a known frontmatter field", skill),
-		fmt.Sprintf("%s: field \"name\": must contain only lowercase letters, digits, and hyphens", skill),
-		fmt.Sprintf("%s: field \"name\": directory name \"my-skill\" must match skill name \"Bad_Name\"", skill),
-		fmt.Sprintf("%s: field \"description\": must be a non-empty string", skill),
+		fmt.Sprintf("%s:4:1: error SK104: field \"extra\": is not a known frontmatter field", skill),
+		fmt.Sprintf("%s:2:7: error SK107: field \"name\": must contain only lowercase letters, digits, and hyphens", skill),
+		fmt.Sprintf("%s:2:7: error SK108: field \"name\": directory name \"my-skill\" must match skill name \"Bad_Name\"", skill),
+		fmt.Sprintf("%s:3:14: error SK105: field \"description\": must be a non-empty string", skill),
 	}, "\n") + "\n"
 	if texts(diags) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", texts(diags), want)
@@ -655,7 +659,7 @@ func TestLintSkillFileSymlinkLoop(t *testing.T) {
 }
 
 func TestLintTabIndentIsAnError(t *testing.T) {
-	in := "---\nname: my-skill\ndescription: hi\n\tlicense: MIT\n---\n"
+	in := "---\nname: my-skill\ndescription: Says hi when asked to.\n\tlicense: MIT\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	if len(diags) == 0 {
 		t.Fatal("tab-indented frontmatter was accepted")
@@ -731,7 +735,7 @@ func TestLintSkillFilenameCase(t *testing.T) {
 		{[]string{"SKILL.md"}, ""},
 		{[]string{"SKILL.MD", "SKILL.md", "skill.md"}, ""},
 	} {
-		if got := checkSkillFileName(tc.names); got != tc.want {
+		if got, _ := checkSkillFileName(tc.names); got != tc.want {
 			t.Errorf("%v: got %q want %q", tc.names, got, tc.want)
 		}
 	}
@@ -901,14 +905,14 @@ func TestLintUnreadableFile(t *testing.T) {
 }
 
 func TestLintCloserComment(t *testing.T) {
-	content := "---\nname: my-skill\ndescription: hi\n... \n--- # end of frontmatter\n\nBody\n"
+	content := "---\nname: my-skill\ndescription: Says hi when asked to.\n... \n--- # end of frontmatter\n\nBody\n"
 	mustClean(t, validateSkill("SKILL.md", "my-skill", content))
 	dir := skillDir(t, "my-skill", content)
 	mustClean(t, Lint(dir))
 }
 
 func TestLintComplexKey(t *testing.T) {
-	in := "---\n? [a, b]\n: value\nname: my-skill\ndescription: hi\n---\n"
+	in := "---\n? [a, b]\n: value\nname: my-skill\ndescription: Says hi when asked to.\n---\n"
 	diags := validateSkill("SKILL.md", "my-skill", in)
 	mustCount(t, diags, 1)
 	mustContain(t, diags, "frontmatter keys must be strings")

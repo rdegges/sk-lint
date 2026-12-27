@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/rdegges/sk-lint/internal/lint"
+	"github.com/rdegges/sk-lint/internal/report"
 	"github.com/rdegges/sk-lint/internal/verify"
 )
 
@@ -71,7 +72,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func basicMD(name, desc string) string {
-	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n# %s\n", name, desc, name)
+	return fmt.Sprintf("---\nname: %s\ndescription: %s Use it in tests.\n---\n# %s\n", name, desc, name)
 }
 
 func skillDir(t *testing.T, name, content string) string {
@@ -92,10 +93,7 @@ func mustAbs(t *testing.T, path string) string {
 
 func texts(diags []lint.Diagnostic) string {
 	var b strings.Builder
-	for _, d := range diags {
-		b.WriteString(d.String())
-		b.WriteByte('\n')
-	}
+	report.Findings(&b, diags)
 	return b.String()
 }
 
@@ -177,6 +175,10 @@ func TestCLIUsage(t *testing.T) {
 		{name: "lint extra", args: []string{"lint", "a", "b"}, want: "usage: sk-lint lint <path>"},
 		{name: "lint flag", args: []string{"lint", "--json"}, want: "usage: sk-lint lint <path>"},
 		{name: "lint blank", args: []string{"lint", "   "}, want: "usage: sk-lint lint <path>"},
+		{name: "lint bad format", args: []string{"lint", "--format", "xml", "."}, want: `unknown format "xml"`},
+		{name: "lint empty format", args: []string{"lint", "--format=", "."}, want: `unknown format ""`},
+		{name: "lint format without value", args: []string{"lint", ".", "--format"}, want: "--format needs a value"},
+		{name: "lint format without path", args: []string{"lint", "--format", "json"}, want: "usage: sk-lint lint <path>"},
 		{name: "lint dash", args: []string{"lint", "-"}, want: "usage: sk-lint lint <path>"},
 	}
 	for _, tc := range cases {
@@ -397,5 +399,85 @@ func TestSubprocessExitCodes(t *testing.T) {
 	stdout, stderr, code = runBin(t, "lint", filepath.Join(t.TempDir(), "missing"))
 	if code != 1 || !strings.Contains(stderr, "path does not exist") {
 		t.Fatalf("missing code=%d stderr=%q", code, stderr)
+	}
+}
+
+const warnMD = "---\nname: warn-skill\ndescription: Helps with PDFs.\n---\n"
+
+func TestLintExitCodes(t *testing.T) {
+	clean := skillDir(t, "clean-skill", basicMD("clean-skill", "No findings."))
+	warn := skillDir(t, "warn-skill", warnMD)
+	bad := skillDir(t, "bad-skill", "nope\n")
+	empty := t.TempDir()
+	for _, format := range report.Formats {
+		for _, tc := range []struct {
+			name, path string
+			code       int
+		}{
+			{"clean", clean, 0},
+			{"warnings", warn, 0},
+			{"errors", bad, 1},
+			{"no skills", empty, 1},
+			{"missing path", filepath.Join(empty, "nope"), 1},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				stdout, stderr, code := cli(t, "lint", "--format="+format, tc.path)
+				if code != tc.code {
+					t.Fatalf("code=%d want %d stdout=%q stderr=%q", code, tc.code, stdout, stderr)
+				}
+				// Text errors are the only findings that use stderr.
+				if wantStderr := format == "text" && tc.code == 1; (stderr != "") != wantStderr || (stdout != "") == wantStderr {
+					t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+				}
+			})
+		}
+	}
+}
+
+func TestCLILintWarningText(t *testing.T) {
+	dir := skillDir(t, "warn-skill", warnMD)
+	stdout, stderr, code := cli(t, "lint", dir)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "SKILL.md:3:14: warning SK112: ") || !strings.Contains(stdout, "\n    hint: ") {
+		t.Fatalf("stdout %q", stdout)
+	}
+	if !strings.HasSuffix(stdout, mustAbs(t, dir)+": ok (1 warning)\n") {
+		t.Fatalf("stdout %q", stdout)
+	}
+}
+
+func TestCLILintPathForms(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".claude", "skills", "one-skill", "SKILL.md"), basicMD("one-skill", "First."))
+	two := filepath.Join(root, "skills", "two-skill")
+	writeFile(t, filepath.Join(two, "SKILL.md"), basicMD("two-skill", "Second."))
+
+	for _, path := range []string{two, filepath.Join(two, "SKILL.md")} {
+		stdout, stderr, code := cli(t, "lint", path)
+		if code != 0 || stderr != "" || stdout != two+": ok\n" {
+			t.Fatalf("%s: code=%d stdout=%q stderr=%q", path, code, stdout, stderr)
+		}
+	}
+	// The flag may come before or after the path.
+	for _, args := range [][]string{{"lint", root, "--format", "text"}, {"lint", "--format", "text", root}} {
+		stdout, stderr, code := cli(t, args...)
+		if code != 0 || stderr != "" || stdout != root+": ok (2 skills)\n" {
+			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+	}
+}
+
+func TestREADMEListsEveryRule(t *testing.T) {
+	data, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range lint.Rules() {
+		row := fmt.Sprintf("| `%s` | `%s` | %s | %s |", r.ID, r.Name, r.Severity, r.Summary)
+		if !strings.Contains(string(data), row) {
+			t.Errorf("README.md is missing the row:\n%s", row)
+		}
 	}
 }
