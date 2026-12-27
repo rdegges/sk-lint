@@ -1,0 +1,14 @@
+- id: sk-lint
+  name: sk-lint
+  description: Lint agent skills (SKILL.md) against the Agent Skills spec.
+  entry: sk-lint lint
+  language: golang
+  # sk-lint takes one path and finds the skills below it. A changed file starts
+  # the hook, but the path comes from args. The pattern ignores case because
+  # skill.md is one of the mistakes to catch, and it covers skills/ because a
+  # script or reference file can break a link in SKILL.md.
+  args: ["."]
+  files: (?i)(^|/)(SKILL\.md$|skills/)
+  pass_filenames: false
+  # The first version that can download Go when it is not installed.
+  minimum_pre_commit_version: 3.0.0

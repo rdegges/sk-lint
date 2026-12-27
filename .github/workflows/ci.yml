@@ -197,7 +197,157 @@ jobs:
           install-only: true
 
       - name: goreleaser check
-        run: goreleaser check
+        # The check exits 1 for an invalid file and 2 for a valid file that uses
+        # a deprecated option. brews is the one deprecated option we accept. See
+        # the comment above it in .goreleaser.yaml.
+        run: |
+          set -euo pipefail
+          code=0
+          out="$(goreleaser check 2>&1)" || code=$?
+          printf '%s\n' "$out"
+          if [ "$code" = "2" ]; then
+            deprecated="$(grep -o 'deprecations#[a-z0-9_-]*' <<<"$out" | sort -u)"
+            [ "$deprecated" = "deprecations#brews" ]
+          else
+            exit "$code"
+          fi
 
       - name: goreleaser snapshot
         run: goreleaser release --snapshot --clean
+
+  metadata:
+    name: Workflows, action, and hook
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # This also checks the inputs that the action job passes to action.yml.
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: shellcheck
+        run: shellcheck scripts/action/*.sh
+
+      - name: pre-commit manifest
+        run: pipx run --spec pre-commit==4.7.0 pre-commit validate-manifest .pre-commit-hooks.yaml
+
+      - name: pre-commit hook
+        run: |
+          set -euo pipefail
+          # try-repo installs the hook from the last commit, as a user would.
+          try() {
+            (cd "$1" && git init -q && git add . &&
+              pipx run --spec pre-commit==4.7.0 pre-commit try-repo "$GITHUB_WORKSPACE" sk-lint --all-files --verbose)
+          }
+          for skill in clean-skill broken-skill; do
+            mkdir -p "$RUNNER_TEMP/$skill/skills"
+            cp -R "testdata/skills/$skill" "$RUNNER_TEMP/$skill/skills/"
+          done
+          try "$RUNNER_TEMP/clean-skill"
+          if out="$(try "$RUNNER_TEMP/broken-skill" 2>&1)"; then
+            echo "The hook passed a broken skill"
+            exit 1
+          fi
+          printf '%s\n' "$out"
+          # The hook must fail because of the finding, not because it broke.
+          grep -q SK107 <<<"$out"
+
+  action:
+    name: GitHub Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # version: local builds this checkout, so these steps need no release.
+      # TestActionInstallScript covers the download.
+      - name: Clean skill
+        id: clean
+        uses: ./
+        with:
+          version: local
+          path: testdata/skills/clean-skill
+
+      # This step puts an error annotation on the run. That is the point of it.
+      - name: Broken skill, github format
+        id: broken-github
+        continue-on-error: true
+        uses: ./
+        with:
+          version: local
+          path: testdata/skills/broken-skill
+          format: github
+
+      - name: Broken skill, sarif format
+        id: broken-sarif
+        continue-on-error: true
+        uses: ./
+        with:
+          version: local
+          path: testdata/skills/broken-skill
+          format: sarif
+          output-file: sk-lint.sarif
+
+      - name: Clean skill, json format
+        uses: ./
+        with:
+          version: local
+          path: testdata/skills/clean-skill
+          format: json
+          output-file: sk-lint.json
+
+      - name: Unknown format
+        id: bad-input
+        continue-on-error: true
+        uses: ./
+        with:
+          version: local
+          format: xml
+
+      # The runner has no harness CLI. all skips the ones that are missing.
+      - name: Verify
+        id: verify
+        uses: ./
+        with:
+          version: local
+          mode: verify
+          harness: all
+          path: testdata/skills/clean-skill
+
+      - name: Check the results
+        env:
+          CLEAN: ${{ steps.clean.outcome }} ${{ steps.clean.outputs.exit-code }} ${{ steps.clean.outputs.version }}
+          BROKEN_GITHUB: ${{ steps.broken-github.outcome }} ${{ steps.broken-github.outputs.exit-code }}
+          BROKEN_SARIF: ${{ steps.broken-sarif.outcome }} ${{ steps.broken-sarif.outputs.exit-code }}
+          BAD_INPUT: ${{ steps.bad-input.outcome }}
+          VERIFY: ${{ steps.verify.outcome }} ${{ steps.verify.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          expect() {
+            printf '%s: %s\n' "$1" "$2"
+            [ "$2" = "$3" ]
+          }
+          expect "clean" "$CLEAN" "success 0 dev"
+          expect "broken, github" "$BROKEN_GITHUB" "failure 1"
+          expect "broken, sarif" "$BROKEN_SARIF" "failure 1"
+          expect "bad input" "$BAD_INPUT" "failure"
+          expect "verify" "$VERIFY" "success 0"
+          jq -e '.version == "2.1.0" and any(.runs[0].results[]; .ruleId == "SK107")' sk-lint.sarif
+          jq -e '.errors == 0 and .skills == 1' sk-lint.json

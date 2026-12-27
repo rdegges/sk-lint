@@ -1,0 +1,86 @@
+name: sk-lint
+description: Lint agent skills, or prove that they load in a real coding agent harness.
+author: rdegges
+
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  mode:
+    description: "What to run: lint (static checks) or verify (load the skill in real harness CLIs)."
+    default: lint
+  path:
+    description: "A SKILL.md, a skill folder, or a repository. verify takes one skill, not a repository."
+    default: "."
+  format:
+    description: "Output format for lint: text, json, github (annotations), or sarif. verify ignores it."
+    default: github
+  output-file:
+    description: "Write the lint report to this file, not to the log. Needs format json or sarif."
+    default: ""
+  harness:
+    description: "Harnesses for verify, separated by commas, or all. Required when mode is verify. The CLIs must be installed already."
+    default: ""
+  require:
+    description: "Harnesses that must report loaded, separated by commas, or all. Only for verify."
+    default: ""
+  live:
+    description: "Set to true to pass --live to verify. This starts a model session, needs harness credentials, and can cost money."
+    default: "false"
+  version:
+    description: "sk-lint release to install, such as v0.1.0, or latest. Use local to build the action's own source with Go."
+    default: latest
+
+outputs:
+  exit-code:
+    description: "The sk-lint exit code: 0 passed, 1 failed, 2 bad usage."
+    value: ${{ steps.run.outputs.exit-code }}
+  version:
+    description: "The version that sk-lint reports."
+    value: ${{ steps.run.outputs.version }}
+
+# Inputs reach the scripts through env, never inside a run block. A value in a
+# run block is pasted into the script before bash reads it, so it can add code.
+runs:
+  using: composite
+  steps:
+    - name: Check inputs
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action/run.sh" --check'
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_HARNESS: ${{ inputs.harness }}
+        INPUT_REQUIRE: ${{ inputs.require }}
+        INPUT_LIVE: ${{ inputs.live }}
+
+    - name: Set up Go
+      if: inputs.version == 'local'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Install sk-lint
+      id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action/install.sh"'
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+
+    - name: Run sk-lint
+      id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action/run.sh"'
+      env:
+        SK_LINT_BIN: ${{ steps.install.outputs.bin }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_HARNESS: ${{ inputs.harness }}
+        INPUT_REQUIRE: ${{ inputs.require }}
+        INPUT_LIVE: ${{ inputs.live }}
