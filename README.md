@@ -1,23 +1,159 @@
 # sk-lint
 
-Static analysis and live harness verification for agent skills. Lints `SKILL.md`
-files for structure and spec compliance, then installs and verifies them across
-supported coding agent harnesses.
+Other linters check your skill's syntax. sk-lint proves it loads.
 
-## Build and run
-
-From the repo root:
+`sk-lint lint` checks `SKILL.md` files against the
+[Agent Skills spec](https://agentskills.io/specification). `sk-lint verify` then
+gives the skill to real coding agent CLIs, such as Claude Code and Codex, and
+asks each one if the skill loaded.
 
 ```
-go build -o sk-lint .
+$ sk-lint lint .
+skills/pdf-tools/SKILL.md:5:12: error SK110: field "metadata.version": must be a string (got float)
+    hint: quote `1.0` so that YAML reads it as a string: `version: "1.0"`
+
+$ sk-lint verify --harness claude,codex skills/pdf-tools   # after the fix
+skills/pdf-tools: ok
+claude 2.1.352: loaded
+codex 0.180.0: loaded
 ```
+
+This is real output, trimmed and with the paths shortened. `sk-lint` prints full
+paths.
+
+## Install
+
+> [!NOTE]
+> There is no tagged release yet. Homebrew, the release downloads, and `v0.1.0`
+> in the examples below work after the first one. Until then, use `go install`.
+
+| Method | Command |
+| --- | --- |
+| Homebrew (macOS and Linux) | `brew install rdegges/tap/sk-lint` |
+| Go 1.26 or newer | `go install github.com/rdegges/sk-lint@latest` |
+| Binary, `.deb`, or `.rpm` | Download it from [Releases](https://github.com/rdegges/sk-lint/releases) |
+
+In CI, use the [GitHub Action](#github-action) or the
+[pre-commit hook](#pre-commit).
+
+## Quickstart
+
+1. Lint every skill in your repository. This needs no other tools.
+
+   ```
+   sk-lint lint .
+   ```
+
+2. Prove that one skill loads in each harness you have installed. This needs no
+   login and makes no model call.
+
+   ```
+   sk-lint verify --harness all path/to/skill
+   ```
+
+## GitHub Action
+
+```yaml
+name: Skills
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  sk-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: rdegges/sk-lint@v0.1.0
+        with:
+          version: v0.1.0
+```
+
+Findings show up as annotations on the pull request, and errors fail the job.
+The action needs no token and no permission beyond `contents: read`.
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `mode` | `lint` | `lint` or `verify` |
+| `path` | `.` | A `SKILL.md`, a skill folder, or a repository. `verify` takes one skill. |
+| `format` | `github` | `text`, `json`, `github`, or `sarif`. Only for `lint`. |
+| `output-file` | | Writes the `json` or `sarif` report to this file, not to the log |
+| `harness` | | Harnesses for `verify`, such as `claude,codex` or `all` |
+| `require` | | Harnesses that must report `loaded` |
+| `live` | `false` | `true` passes `--live` to `verify`. It needs credentials and can cost money. |
+| `version` | `latest` | The `sk-lint` release to install |
+
+The outputs are `exit-code` and `version`.
+
+`version` is separate from the `@ref` of the action. `latest` is the newest
+release that is not a prerelease, so set a tag if you want the same rules on
+every run. The action checks each download against the release's
+`checksums.txt`. `version: local` builds the action's own source with Go. It
+works before the first release:
+
+```yaml
+      - uses: rdegges/sk-lint@main
+        with:
+          version: local
+```
+
+The action runs on Linux and macOS (x64 and arm64) and on Windows (x64). On
+other runners, it stops with an error.
+
+To send findings to GitHub code scanning, give the job
+`security-events: write` and upload the SARIF file:
+
+```yaml
+      - uses: rdegges/sk-lint@v0.1.0
+        with:
+          format: sarif
+          output-file: sk-lint.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() }}
+        with:
+          sarif_file: sk-lint.sarif
+```
+
+`mode: verify` does not install harness CLIs. Install them in an earlier step,
+and use `require` so that a missing one fails the job:
+
+```yaml
+      - run: npm install -g @anthropic-ai/claude-code
+      - uses: rdegges/sk-lint@v0.1.0
+        with:
+          mode: verify
+          harness: claude
+          require: claude
+          path: skills/pdf-tools
+```
+
+Do not run `verify` on pull requests from people you do not trust. See
+[SECURITY.md](SECURITY.md#running-verify-safely).
+
+## pre-commit
+
+Add this to `.pre-commit-config.yaml`. Before the first release, set `rev` to a
+commit SHA.
+
+```yaml
+repos:
+  - repo: https://github.com/rdegges/sk-lint
+    rev: v0.1.0
+    hooks:
+      - id: sk-lint
+```
+
+The hook runs when a commit touches a `SKILL.md` or a file in a `skills/`
+folder, and then lints the whole repository. To lint one folder, set
+`args: [path/to/skills]`.
 
 ## Lint
 
 ```
-./sk-lint lint path/to/skill            # one skill folder
-./sk-lint lint path/to/skill/SKILL.md   # the same skill, by file
-./sk-lint lint .                        # every skill in a repository
+sk-lint lint path/to/skill            # one skill folder
+sk-lint lint path/to/skill/SKILL.md   # the same skill, by file
+sk-lint lint .                        # every skill in a repository
 ```
 
 `lint` is Layer 1: fast, static, and happy to run with no other tools
@@ -92,10 +228,10 @@ Two different skills with the same name get a `SK301` warning.
 ### Output formats
 
 ```
-./sk-lint lint . --format text     # the default
-./sk-lint lint . --format json
-./sk-lint lint . --format github
-./sk-lint lint . --format sarif > sk-lint.sarif
+sk-lint lint . --format text     # the default
+sk-lint lint . --format json
+sk-lint lint . --format github
+sk-lint lint . --format sarif > sk-lint.sarif
 ```
 
 - `text` prints findings to stderr when there are errors, and to stdout when
@@ -119,15 +255,16 @@ directory when the file is inside one of them.
 CLI to load the skill. It is opt-in. Plain `sk-lint lint` never shells out.
 
 ```
-./sk-lint verify --harness claude path/to/skill
-./sk-lint verify --harness=claude path/to/skill
+sk-lint verify --harness claude path/to/skill
+sk-lint verify --harness=claude path/to/skill
 ```
 
 `verify` takes one skill, as a folder or a `SKILL.md`. It does not scan a
 repository.
 
 `--harness` can be repeated or comma-separated. `--harness all` runs every
-harness this build knows about. Today that list is `claude`, `codex`, `cursor`, `opencode`, and `pi`.
+harness this build knows about. Today that list is `claude`, `codex`,
+`cursor`, `opencode`, and `pi`.
 
 A run prints the lint result and one status line per harness, including the
 harness CLI version when it reports one:
@@ -146,194 +283,24 @@ In CI, use `--require` to say which harnesses have to report `loaded`. It takes
 the same names as `--harness`. `--require all` means every harness in the run.
 
 ```
-./sk-lint verify --harness all --require claude,codex path/to/skill
-./sk-lint verify --harness claude,codex --require all path/to/skill
+sk-lint verify --harness all --require claude,codex path/to/skill
+sk-lint verify --harness claude,codex --require all path/to/skill
 ```
 
 Directory symlinks inside a skill are not copied into the temporary workspace.
 `verify` prints a `note:` line for each one it leaves out.
 
-### Claude Code (`claude`)
+Verification runs in a temporary workspace and leaves your real harness
+settings alone. By default it needs no login, no API key, and no paid model
+call. `--live` adds a short model session, which needs credentials and can cost
+money.
 
-Install [Claude Code](https://code.claude.com/docs/en/setup) so `claude` is on
-your `PATH`. If the binary lives somewhere else, set `SK_LINT_CLAUDE` to that
-path.
+[docs/harnesses.md](docs/harnesses.md) lists the exact checks for each harness,
+how to install each CLI, and what `--live` needs.
 
-Default Claude Code verification does not need a login, an API key, or a paid
-model call. `sk-lint` copies the skill into a temporary workspace, points
-`HOME` and `CLAUDE_CONFIG_DIR` at that workspace, and then runs the real
-`claude` CLI:
-
-1. `claude --version`
-2. `claude plugin validate` on the staged `skills/` directory, with `--strict`
-3. `claude plugin validate` on a temporary plugin that contains the skill
-4. `claude --plugin-dir <plugin> plugin details sk-lint-verify`, which has to
-   list the skill
-
-The temporary workspace is deleted when the run finishes. Your real
-`~/.claude` directory is left alone.
-
-`--live` is optional. It starts a short `claude -p` session and checks that
-the model can see the skill. That path needs a Claude Code login or
-`ANTHROPIC_API_KEY`, and it can incur usage. Leave it off unless you want
-that extra check.
-
-```
-./sk-lint verify --harness claude --live path/to/skill
-```
-
-### Cursor / Grok Build (`cursor`)
-
-Install [Grok Build](https://cursor.com/docs/cli/overview) so `grok` is on
-your `PATH`, or install the Cursor Agent CLI so `cursor-agent` is on your
-`PATH`. If the binary lives somewhere else, set `SK_LINT_CURSOR` to that
-path. When both are installed, `sk-lint` prefers `grok` because that CLI can
-list discovered skills locally.
-
-Default Cursor / Grok Build verification does not need a login, an API key,
-or a paid model call. `sk-lint` copies the skill into a temporary workspace
-under `.cursor/skills/`, `.agents/skills/`, and `.grok/skills/`, points
-`HOME`, `CURSOR_CONFIG_DIR`, and `GROK_HOME` at that workspace, and then
-runs the real CLI:
-
-1. `grok --version` or `cursor-agent --version`
-2. If the CLI supports it, `grok --trust inspect --json`, which has to list
-   the staged skill. Untrusted inspect omits project skills, so `--trust` is
-   required for this local check.
-3. The legacy Cursor Agent CLI has no `inspect` command. On that CLI,
-   default verify reports `not verified`, because the CLI cannot list loaded
-   skills without a session. `--live` can report `loaded` there.
-
-The temporary workspace is deleted when the run finishes. Your real
-`~/.cursor` and `~/.grok` directories are left alone.
-
-`--live` is optional. It starts a short print-mode session and checks that
-the model can see the skill. That path needs a Cursor / Grok Build login,
-`CURSOR_API_KEY`, `GROK_BUILD_API_KEY`, or `XAI_API_KEY`, and it can incur
-usage. Leave it off unless you want that extra check.
-
-```
-./sk-lint verify --harness cursor path/to/skill
-./sk-lint verify --harness cursor --live path/to/skill
-```
-
-### OpenAI Codex (`codex`)
-
-Install [Codex CLI](https://developers.openai.com/codex/cli) so `codex` is on
-your `PATH`. If the binary lives somewhere else, set `SK_LINT_CODEX` to that
-path.
-
-Default Codex verification does not need a login, an API key, or a paid model
-call. `sk-lint` copies the skill into a temporary workspace at
-`.agents/skills/<name>`, points `HOME`, `USERPROFILE`, and `CODEX_HOME` at that
-workspace, and then runs the real `codex` CLI:
-
-1. `codex --version`
-2. Codex app-server `skills/list`, which loads the staged repo skill and reports
-   parse errors such as missing frontmatter or a missing `description`
-3. `codex debug prompt-input`, which renders the model-visible skill list and
-   must include the staged skill
-
-The temporary workspace is deleted when the run finishes. Your real `~/.codex`
-directory and `~/.agents/skills` are left alone.
-
-`--live` is optional. It starts a short `codex exec` session and checks that
-the model can see the skill. Because the run isolates `CODEX_HOME`, a saved
-`~/.codex` login is not reused. `--live` needs `CODEX_API_KEY`,
-`OPENAI_API_KEY`, or `CODEX_ACCESS_TOKEN`, and it can incur usage. Leave it
-off unless you want that extra check. Default verify drops those keys so it
-cannot start a billed session.
-
-```
-./sk-lint verify --harness codex path/to/skill
-./sk-lint verify --harness codex --live path/to/skill
-```
-
-### OpenCode (`opencode`)
-
-Install [OpenCode](https://opencode.ai/docs/) so `opencode` is on your `PATH`.
-If the binary lives somewhere else, set `SK_LINT_OPENCODE` to that path.
-
-Default OpenCode verification does not need a login, an API key, or a paid
-model call. `sk-lint` copies the skill into a temporary workspace, points
-`HOME`, `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
-and `XDG_CACHE_HOME` at that workspace, and then runs the real `opencode` CLI:
-
-1. `opencode --version`
-2. `opencode debug paths`, which has to stay inside the temporary workspace
-3. start a private `opencode serve` and poll `GET /api/skill` until discovery
-   finishes
-4. confirm the staged skill is listed from `.opencode/skills/<name>/SKILL.md`
-   and that OpenCode can read that file back
-
-The temporary workspace is deleted when the run finishes. Your real
-`~/.config/opencode` directory is left alone.
-
-`--live` is optional. It starts a short `opencode run` session and checks that
-the model can see the skill. OpenCode may use a configured provider key or its
-built-in free models. That path can incur usage. Leave it off unless you want
-that extra check.
-
-```
-./sk-lint verify --harness opencode path/to/skill
-./sk-lint verify --harness opencode --live path/to/skill
-```
-
-### Pi (`pi`)
-
-Install [Pi](https://github.com/earendil-works/pi) so `pi` is on your `PATH`
-(`npm install -g @earendil-works/pi-coding-agent`). Older installs from
-`@mariozechner/pi-coding-agent` also work. If the binary lives somewhere else,
-set `SK_LINT_PI` to that path.
-
-Default Pi verification does not need a login, an API key, or a paid model
-call. `sk-lint` copies the skill into a temporary workspace, points `HOME`,
-`USERPROFILE`, and `PI_CODING_AGENT_DIR` at that workspace, and then runs the
-real `pi` CLI:
-
-1. `pi --version`
-2. Stage the skill where Pi discovers user and project skills:
-   `<agent-dir>/skills/<name>/`, `~/.agents/skills/<name>/`,
-   `.pi/skills/<name>/`, and `.agents/skills/<name>/`
-3. `pi --mode rpc` and `get_commands`, which lists loaded skills without
-   starting a model session
-4. The same RPC check with `--no-skills --skill <staged skill>`
-
-Pi skips a skill with missing or unreadable frontmatter, or with no
-description. Those cases fail verification. The temporary workspace is deleted
-when the run finishes. Your real `~/.pi` directory is left alone.
-
-`--live` is optional. It starts a short `pi --print` session and checks that
-the model can see the skill. That path needs a provider API key in the
-environment, because isolation hides saved Pi logins in your real home
-directory, and it can incur usage. Leave it off unless you want that extra
-check.
-
-```
-./sk-lint verify --harness pi path/to/skill
-./sk-lint verify --harness pi --live path/to/skill
-./sk-lint verify --harness all path/to/skill
-```
-
-You can also run it without building a binary:
-
-```
-go run . lint .
-go run . verify --harness claude path/to/skill
-go run . verify --harness codex path/to/skill
-go run . verify --harness cursor path/to/skill
-go run . verify --harness opencode path/to/skill
-go run . verify --harness pi path/to/skill
-```
-
-Print the build version:
-
-```
-./sk-lint --version
-```
-
-A binary you build yourself prints `dev`. Release binaries print the tag,
-commit, and date baked in at build time.
+`verify` starts real harness CLIs, and they inherit your environment. For
+skills you do not trust, use `lint`, and read
+[SECURITY.md](SECURITY.md#running-verify-safely) first.
 
 ## Releases
 
@@ -347,10 +314,24 @@ those binaries in archives (`tar.gz` on Unix, `zip` on Windows), a SHA256
 You can also run the Release workflow by hand from the Actions tab. A manual
 run builds a snapshot and stops there.
 
-Homebrew, Scoop, and Winget are described in `.goreleaser.yaml` and left
-turned off. Each one needs its own repo (a Homebrew tap, a Scoop bucket, and
-a Winget package fork) and a token that can write to it. A version tag
-publishes the GitHub Release and the Linux packages without those.
+The same tag updates the Homebrew formula in
+[rdegges/homebrew-tap](https://github.com/rdegges/homebrew-tap). That push needs
+the `HOMEBREW_TAP_GITHUB_TOKEN` Actions secret, a token that can write to the
+tap. The release stops before it publishes anything if the secret is missing. A
+prerelease tag such as `v0.2.0-rc.1` does not change the formula.
+
+Scoop and Winget are described in `.goreleaser.yaml` and left turned off. Each
+one needs its own repo (a Scoop bucket and a Winget package fork) and a token
+that can write to it.
+
+`sk-lint --version` prints the tag, commit, and date of a release binary. A
+binary you build yourself prints `dev`.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the dev setup, new rules, and new
+harnesses. Report security problems privately, as
+[SECURITY.md](SECURITY.md) describes.
 
 ## License
 
