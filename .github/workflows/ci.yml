@@ -200,16 +200,26 @@ jobs:
         # The check exits 1 for an invalid file and 2 for a valid file that uses
         # a deprecated option. brews is the one deprecated option we accept. See
         # the comment above it in .goreleaser.yaml.
+        env:
+          # Color codes would break the comparison below.
+          NO_COLOR: "1"
         run: |
           set -euo pipefail
           code=0
           out="$(goreleaser check 2>&1)" || code=$?
           printf '%s\n' "$out"
-          if [ "$code" = "2" ]; then
-            deprecated="$(grep -o 'deprecations#[a-z0-9_-]*' <<<"$out" | sort -u)"
-            [ "$deprecated" = "deprecations#brews" ]
-          else
-            exit "$code"
+          case "$code" in
+            0) ;;
+            2) grep -q 'configuration is valid, but uses deprecated properties' <<<"$out" ;;
+            *) exit "$code" ;;
+          esac
+          # Each notice links to its own anchor. Some notices do not change the
+          # exit code, so look at them in every case. Match the whole anchor, so
+          # that a longer name that starts with brews does not count as brews.
+          others="$(grep -o 'deprecations#[^[:space:]]*' <<<"$out" | grep -vx 'deprecations#brews' || true)"
+          if [ -n "$others" ]; then
+            echo "::error::.goreleaser.yaml uses a deprecated option other than brews"
+            exit 1
           fi
 
       - name: goreleaser snapshot

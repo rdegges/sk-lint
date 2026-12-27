@@ -79,9 +79,12 @@ want="$(awk -v name="$archive" '$2 == name { print $1 }' "$dir/checksums.txt")"
 got="$(sha256 "$dir/$archive")"
 [ "$got" = "$want" ] || fail "checksum mismatch for $archive: want $want, got $got"
 
-if [ "$ext" = "zip" ]; then
-  unzip -q "$dir/$archive" "sk-lint$exe" -d "$dir"
-else
-  tar -xzf "$dir/$archive" -C "$dir" "sk-lint$exe"
-fi
+# Extract by relative name. GNU tar reads the C: in a Windows path as a host.
+(
+  cd "$dir"
+  case "$ext" in
+    zip) unzip -q "$archive" "sk-lint$exe" ;;
+    *) tar -xzf "$archive" "sk-lint$exe" ;;
+  esac
+)
 printf 'bin=%s\n' "$bin" >>"$GITHUB_OUTPUT"
