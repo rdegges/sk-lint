@@ -1,0 +1,38 @@
+name: Bug report
+description: A wrong result, a crash, or a harness that behaves differently from what sk-lint reports
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, stop here and read the [security policy](https://github.com/rdegges/sk-lint/security/policy).
+        Remove API keys, tokens, and private paths from everything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and full output
+      description: Include the exit code if it looks wrong.
+      placeholder: |
+        $ sk-lint verify --harness codex path/to/skill
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: skill
+    attributes:
+      label: SKILL.md that shows the problem
+      description: The smallest one you can make. List any other files in the skill folder that matter.
+      render: markdown
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: The output of `sk-lint --version`, how you installed it, your operating system, and the harness CLI version if you ran `verify`. If the version is `dev`, give the commit.
+    validations:
+      required: true

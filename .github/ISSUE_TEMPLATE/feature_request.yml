@@ -1,0 +1,32 @@
+name: Feature or harness request
+description: Ask for a lint rule, a new harness, or another improvement
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about?
+      options:
+        - A new harness for verify
+        - A lint rule
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: For a rule, show a skill that should be reported and link the part of the Agent Skills spec it breaks.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should sk-lint do?
+    validations:
+      required: true
+  - type: textarea
+    id: harness
+    attributes:
+      label: Harness details
+      description: Only for a new harness. Link its install and skill docs. Say where it looks for skills, and which command lists the loaded skills without a login or a model call, if there is one.
