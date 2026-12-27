@@ -32,6 +32,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      # GoReleaser pushes the formula after it publishes the GitHub Release.
+      # Without this check, a missing token leaves a half-finished release.
+      - name: Check the Homebrew tap token
+        if: github.event_name == 'push'
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_GITHUB_TOKEN" ]; then
+            echo "::error::Add the HOMEBREW_TAP_GITHUB_TOKEN Actions secret before tagging a release"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,8 +67,8 @@ jobs:
           args: ${{ github.event_name == 'workflow_dispatch' && 'release --snapshot --clean' || 'release --clean' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Uncomment the matching secret when the block in .goreleaser.yaml is enabled.
           # The default GITHUB_TOKEN cannot push to the tap, bucket, or winget fork.
-          # HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          # Uncomment the matching secret when the block in .goreleaser.yaml is enabled.
           # SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           # WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

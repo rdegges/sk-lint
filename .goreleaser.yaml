@@ -94,27 +94,40 @@ changelog:
 release:
   prerelease: auto
 
-# Homebrew, Scoop, and Winget publish into repositories that do not exist yet.
-# They stay commented out so a v* tag can publish a GitHub Release immediately.
-# The default GITHUB_TOKEN cannot push to a different repository. Create the
-# repo, add the secret, uncomment the block, and pass the secret from
-# .github/workflows/release.yml before turning one of these on.
+# Homebrew formula for `brew install rdegges/tap/sk-lint`. A v* tag writes
+# Formula/sk-lint.rb to rdegges/homebrew-tap. The default GITHUB_TOKEN cannot
+# push to another repository, so .github/workflows/release.yml passes
+# HOMEBREW_TAP_GITHUB_TOKEN, a token with contents write on the tap.
 #
-# Homebrew tap (homebrew_casks is the current publisher; the old brews formula
-# block is deprecated). Create the tap, for example rdegges/homebrew-tap, and
-# add a fine-grained or classic token with contents write on that repo as
-# HOMEBREW_TAP_TOKEN.
-#
-# homebrew_casks:
-#   - name: sk-lint
-#     homepage: https://github.com/rdegges/sk-lint
-#     description: Static analysis and live harness verification for agent skills.
-#     repository:
-#       owner: rdegges
-#       name: homebrew-tap
-#       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-#       branch: main
-#     commit_msg_template: "sk-lint {{ .Tag }}"
+# brews is deprecated in favor of homebrew_casks, but it is the only GoReleaser
+# publisher that writes a formula. The deprecation makes `goreleaser check` exit
+# 2 for this valid file. CI accepts that one notice and nothing else. The block
+# has to move before GoReleaser v3, which removes brews.
+brews:
+  - name: sk-lint
+    repository:
+      owner: rdegges
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: https://github.com/rdegges/sk-lint
+    # brew audit rejects a description that ends with a period.
+    description: Static analysis and live harness verification for agent skills
+    license: MIT
+    commit_msg_template: "chore(sk-lint): release {{ .Tag }}"
+    # A prerelease tag must not replace the stable formula.
+    skip_upload: auto
+    install: |
+      bin.install "sk-lint"
+    test: |
+      system "#{bin}/sk-lint", "--version"
+
+# Scoop and Winget publish into repositories that do not exist yet. They stay
+# commented out so a v* tag can publish without them. The default GITHUB_TOKEN
+# cannot push to a different repository. Create the repo, add the secret,
+# uncomment the block, and pass the secret from .github/workflows/release.yml
+# before turning one of these on.
 #
 # Scoop bucket. Create the bucket, for example rdegges/scoop-bucket, with a
 # bucket/ directory, and store a contents-write token as SCOOP_BUCKET_TOKEN.
