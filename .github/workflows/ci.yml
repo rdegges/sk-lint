@@ -200,13 +200,12 @@ jobs:
         # The check exits 1 for an invalid file and 2 for a valid file that uses
         # a deprecated option. brews is the one deprecated option we accept. See
         # the comment above it in .goreleaser.yaml.
-        env:
-          # Color codes would break the comparison below.
-          NO_COLOR: "1"
         run: |
           set -euo pipefail
           code=0
-          out="$(goreleaser check 2>&1)" || code=$?
+          # GoReleaser prints color codes on GitHub Actions, even with NO_COLOR.
+          # They would break the comparisons below. pipefail keeps its exit code.
+          out="$(goreleaser check 2>&1 | sed $'s/\e\\[[0-9;]*m//g')" || code=$?
           printf '%s\n' "$out"
           case "$code" in
             0) ;;
