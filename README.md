@@ -335,6 +335,74 @@ Print the build version:
 A binary you build yourself prints `dev`. Release binaries print the tag,
 commit, and date baked in at build time.
 
+## GitHub Action
+
+The action installs `sk-lint` and runs it. It works on Linux, macOS, and
+Windows runners. By default it lints every skill in the repository and shows
+the findings as annotations:
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  skills:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: rdegges/sk-lint@main
+        with:
+          version: local
+```
+
+There is no published release yet, so set `version: local` for now. Without a
+release, the default, `latest`, stops with an error. For runs you can repeat,
+replace `main` with a commit SHA.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `lint` | `lint` or `verify` |
+| `path` | `.` | The path to check. `verify` takes one skill. |
+| `format` | `github` | `text`, `json`, `github`, or `sarif`. `verify` only prints `text`. |
+| `output-file` | | Also write the report to this file |
+| `harness` | | `verify` only, and required there: harness names, or `all` |
+| `require` | | `verify` only: harnesses that must report `loaded`, or `all` |
+| `live` | `false` | `verify` only: `true` also starts a live session |
+| `version` | `latest` | `latest`, a release tag such as `v0.1.0`, or `local` |
+
+The step fails when `sk-lint` exits non-zero. `latest` and a tag download a
+release archive and check its SHA-256 against the release's `checksums.txt`.
+`local` builds the source of the action itself, at the ref in `uses:`. It
+installs the Go version from `go.mod`, which stays on `PATH` for later steps.
+
+To send findings to code scanning, write a SARIF file and upload it even when
+the lint step fails. The job needs `security-events: write`:
+
+```yaml
+      - uses: rdegges/sk-lint@main
+        with:
+          version: local
+          format: sarif
+          output-file: sk-lint.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: success() || failure()
+        with:
+          sarif_file: sk-lint.sarif
+```
+
+`verify` does not install harness CLIs. Install them in an earlier step:
+
+```yaml
+      - run: npm install -g @openai/codex
+      - uses: rdegges/sk-lint@main
+        with:
+          version: local
+          mode: verify
+          path: skills/my-skill
+          harness: codex
+          require: codex
+```
+
 ## Releases
 
 Pushing a tag such as `v0.1.0` runs the release workflow. It runs the full CI

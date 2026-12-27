@@ -1,0 +1,65 @@
+name: sk-lint
+description: Lint agent skills, or verify that they load in a real coding agent harness.
+author: Randall Degges
+
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  mode:
+    description: "lint checks SKILL.md files statically. verify also loads one skill in a real harness CLI."
+    default: lint
+  path:
+    description: "A SKILL.md, a skill folder, or (lint only) a folder to search for skills."
+    default: "."
+  format:
+    description: "Lint report format: text, json, github (annotations), or sarif. Defaults to github. verify only prints text."
+    default: ""
+  output-file:
+    description: "Also write the report to this file. Missing folders are created."
+    default: ""
+  harness:
+    description: "verify only, and required there: comma-separated harness names, or all. The harness CLIs must already be installed."
+    default: ""
+  require:
+    description: "verify only: comma-separated harness names that must report loaded, or all."
+    default: ""
+  live:
+    description: "verify only: true also starts a live session, which needs harness credentials and can cost money."
+    default: "false"
+  version:
+    description: "The sk-lint release to run: latest, a tag such as v0.1.0, or local to build the action's own source."
+    default: latest
+
+# Inputs reach the scripts through env only. Putting an expression inside run:
+# would let an input value run as shell code.
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      if: inputs.version == 'local'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Install sk-lint
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/action/install.sh"
+
+    - name: Run sk-lint
+      shell: bash
+      env:
+        SK_LINT_BIN: ${{ steps.install.outputs.binary }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_HARNESS: ${{ inputs.harness }}
+        INPUT_REQUIRE: ${{ inputs.require }}
+        INPUT_LIVE: ${{ inputs.live }}
+      run: bash "$GITHUB_ACTION_PATH/action/run.sh"

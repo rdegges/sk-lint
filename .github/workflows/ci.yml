@@ -55,6 +55,12 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: shellcheck
+        run: shellcheck action/*.sh
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -201,3 +207,120 @@ jobs:
 
       - name: goreleaser snapshot
         run: goreleaser release --snapshot --clean
+
+      # The action tests install these archives as if they were a release.
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  action:
+    name: GitHub Action (${{ matrix.os }})
+    needs: goreleaser
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the snapshot
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snapshot
+          path: snapshot
+
+      - name: Test the action scripts
+        run: bash action/test.sh snapshot
+
+      - name: Create test skills
+        id: setup
+        # The $(...) in the folder name is literal. If it ever runs as code, the
+        # last step finds a file named "injected".
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016
+          bad='fixtures/bad $(touch injected) skill'
+          mkdir -p fixtures/good-skill "$bad"
+          printf -- '---\nname: good-skill\ndescription: %s\n---\n\n# Good\n' \
+            'Checks the sk-lint GitHub Action. Use it in CI.' >fixtures/good-skill/SKILL.md
+          # The name does not match its folder, which is SK108.
+          cp fixtures/good-skill/SKILL.md "$bad/SKILL.md"
+          version="$(sed -n 's/^.*sk-lint_\(.*\)_linux_amd64\.tar\.gz$/\1/p' snapshot/checksums.txt)"
+          echo "tag=v$version" >>"$GITHUB_OUTPUT"
+
+      - name: Lint with a local build
+        uses: ./
+        with:
+          version: local
+          path: fixtures/good-skill
+          format: json
+          output-file: reports/good.json
+
+      # From here on, downloads come from the snapshot instead of GitHub.
+      - name: Fake a published release
+        env:
+          TAG: ${{ steps.setup.outputs.tag }}
+        run: |
+          {
+            echo "BASH_ENV=$PWD/action/fake-curl.sh"
+            echo "FAKE_RELEASE_DIR=$PWD/snapshot"
+            echo "FAKE_RELEASE_TAG=$TAG"
+          } >>"$GITHUB_ENV"
+
+      - name: Lint a bad skill with a pinned version
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ steps.setup.outputs.tag }}
+          path: fixtures/bad $(touch injected) skill
+          format: sarif
+          output-file: reports/bad.sarif
+
+      - name: Verify with the latest version
+        uses: ./
+        with:
+          mode: verify
+          path: fixtures/good-skill
+          harness: all
+          output-file: reports/verify.txt
+
+      # Points at a missing CLI, so the harness cannot report loaded.
+      - name: Require a harness that is not installed
+        id: require
+        continue-on-error: true
+        uses: ./
+        env:
+          SK_LINT_CLAUDE: /missing/claude
+        with:
+          mode: verify
+          path: fixtures/good-skill
+          harness: all
+          require: claude
+          output-file: reports/require.txt
+
+      - name: Check the results
+        env:
+          BAD: ${{ steps.bad.outcome }}
+          REQUIRE: ${{ steps.require.outcome }}
+        run: |
+          set -euo pipefail
+          jq -e '.errors == 0 and (.skills | length) == 1' reports/good.json
+          test "$BAD" = failure
+          jq -e '[.runs[0].results[].ruleId] == ["SK108"]' reports/bad.sarif
+          test ! -e injected
+          grep -F 'good-skill: ok' reports/verify.txt
+          test "$REQUIRE" = failure
+          grep -F -- '--require needs claude to be loaded' reports/require.txt
