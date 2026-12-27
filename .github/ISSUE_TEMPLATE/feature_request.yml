@@ -1,0 +1,39 @@
+name: Feature or harness request
+description: Ask for a new rule, a new harness, or another improvement.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you asking for?
+      options:
+        - New harness for verify
+        - New lint rule
+        - GitHub Action or pre-commit
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: A skill that went wrong is the best example.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should sk-lint do?
+      description: For a rule, show a SKILL.md that should fail and one that should pass.
+  - type: textarea
+    id: harness
+    attributes:
+      label: For a harness, how does it load skills?
+      description: |
+        Link its docs. Say where it looks for skills, and if a command can list the loaded skills with no login and no model call.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can open a pull request.

@@ -1,0 +1,50 @@
+name: Bug report
+description: sk-lint gave a wrong result, crashed, or did something you did not expect.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, use [private reporting](https://github.com/rdegges/sk-lint/security/advisories/new). Remove tokens and private data from what you paste here.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - lint
+        - verify
+        - GitHub Action
+        - pre-commit hook
+        - Install or release
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong finding, include its rule ID, such as SK110.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Command and output
+      description: The full command and everything it printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: skill
+    attributes:
+      label: SKILL.md
+      description: The smallest SKILL.md that shows the problem.
+      render: markdown
+  - type: textarea
+    id: version
+    attributes:
+      label: Versions
+      description: The output of `sk-lint --version`, your operating system, and the harness CLI version if you used verify.
+      render: text
+    validations:
+      required: true
