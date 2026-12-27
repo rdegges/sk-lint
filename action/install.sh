@@ -72,10 +72,11 @@ install_release() { # <tag>
   [ "$actual" = "$expected" ] ||
     die "$archive does not match its checksum. Expected $expected, got $actual."
 
-  # Archives are always named relative to the current folder. GNU tar, which is
-  # the tar in Git Bash, reads the C: in C:\path\file as a remote host.
+  # Archives are always named relative to the current folder, because GNU tar
+  # reads the C: in C:\path\file as a remote host. GNU tar is also the tar in
+  # Git Bash. It cannot read zip files, but the tar.exe in Windows can.
   if [ "$RUNNER_OS" = Windows ]; then
-    unzip -q "$archive" "$binary" || die "Cannot extract $archive."
+    "$SYSTEMROOT/System32/tar.exe" -xf "$archive" "$binary" || die "Cannot extract $archive."
   else
     tar -xzf "$archive" "$binary" || die "Cannot extract $archive."
   fi
