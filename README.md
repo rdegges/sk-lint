@@ -347,10 +347,14 @@ those binaries in archives (`tar.gz` on Unix, `zip` on Windows), a SHA256
 You can also run the Release workflow by hand from the Actions tab. A manual
 run builds a snapshot and stops there.
 
-Homebrew, Scoop, and Winget are described in `.goreleaser.yaml` and left
-turned off. Each one needs its own repo (a Homebrew tap, a Scoop bucket, and
-a Winget package fork) and a token that can write to it. A version tag
-publishes the GitHub Release and the Linux packages without those.
+A version tag also pushes a Homebrew formula for macOS and Linux to
+[`rdegges/homebrew-tap`](https://github.com/rdegges/homebrew-tap). That needs a
+`HOMEBREW_TAP_GITHUB_TOKEN` repository secret with contents write on the tap.
+The release job stops before it publishes anything if the secret is missing.
+
+Scoop and Winget are described in `.goreleaser.yaml` and left turned off. Each
+one needs its own repo (a Scoop bucket and a Winget package fork) and a token
+that can write to it.
 
 ## License
 
