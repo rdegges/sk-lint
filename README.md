@@ -113,6 +113,30 @@ Two different skills with the same name get a `SK301` warning.
 Except in `text`, file paths are relative to `GITHUB_WORKSPACE` or the working
 directory when the file is inside one of them.
 
+## Run with pre-commit
+
+To lint skills on every commit with [pre-commit](https://pre-commit.com), add
+this to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/rdegges/sk-lint
+    rev: <tag or commit SHA>
+    hooks:
+      - id: sk-lint
+```
+
+The hook runs when a commit adds or changes a `SKILL.md` or any file under a
+`skills/` folder. It then lints every skill in the repository. To lint only one
+folder, set `args: [path/to/skills]`.
+
+Errors block the commit. Warnings do not, and pre-commit hides the output of a
+hook that passes. Set `verbose: true` on the hook to see them.
+
+pre-commit builds the hook with the `go` on your `PATH`, which must be 1.26 or
+newer. If you have no Go, pre-commit downloads it. If yours is older, set
+`language_version` on the hook to a full Go version, such as `1.26.0`.
+
 ## Verify with a live harness
 
 `verify` is Layer 2. It runs the static lint first, then asks a real harness

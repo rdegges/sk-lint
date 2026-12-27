@@ -170,6 +170,72 @@ jobs:
             go test -c -o "$tests" ./...
           fi
 
+  pre-commit:
+    name: pre-commit hook
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PRE_COMMIT: pipx run pre-commit==4.7.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Validate the hook manifest
+        run: $PRE_COMMIT validate-manifest .pre-commit-hooks.yaml
+
+      # Install the hook from this commit in a throwaway repository, and run it
+      # on staged files as a real commit would.
+      - name: Try the hook
+        run: |
+          set -euo pipefail
+          repo="$(mktemp -d)"
+          cd "$repo"
+          git init --quiet
+
+          try_hook() { # <exit code> <text the output must contain>
+            local code=0
+            git add --all
+            $PRE_COMMIT try-repo "$GITHUB_WORKSPACE" sk-lint --verbose 2>&1 | tee "$RUNNER_TEMP/hook.log" || code=$?
+            if [ "$code" != "$1" ] || ! grep -qF -- "$2" "$RUNNER_TEMP/hook.log"; then
+              echo "::error::expected exit code $1 and \"$2\" in the output, got exit code $code"
+              exit 1
+            fi
+          }
+
+          echo "::group::A commit without skills skips the hook"
+          echo hello > README.md
+          try_hook 0 "(no files to check)Skipped"
+          echo "::endgroup::"
+
+          echo "::group::A valid skill passes"
+          mkdir -p skills/pdf-tools/scripts
+          printf '%s\n' '---' 'name: pdf-tools' \
+            'description: Extract text from PDF files. Use when the user shares a PDF.' \
+            '---' > skills/pdf-tools/SKILL.md
+          try_hook 0 "Passed"
+          echo "::endgroup::"
+
+          git -c user.name=ci -c user.email=ci@example.invalid commit --quiet -m "Add a skill"
+
+          echo "::group::A change to another file under skills/ runs the hook"
+          echo 'echo hi' > skills/pdf-tools/scripts/run.sh
+          try_hook 0 "Passed"
+          echo "::endgroup::"
+
+          echo "::group::A broken SKILL.md outside skills/ fails"
+          mkdir -p plugin/notes
+          printf '%s\n' '---' 'name: notes' '---' > plugin/notes/SKILL.md
+          try_hook 1 "error SK105"
+          echo "::endgroup::"
+
   goreleaser:
     name: GoReleaser config
     runs-on: ubuntu-latest
