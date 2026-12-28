@@ -1,0 +1,9 @@
+- id: sk-lint
+  name: sk-lint
+  description: Lint agent skills (SKILL.md) against the Agent Skills spec
+  language: golang
+  entry: sk-lint lint
+  # lint takes one path, not a list of files. Set args to lint another folder.
+  args: ["."]
+  pass_filenames: false
+  files: (^|/)(SKILL\.md$|skills/)
