@@ -33,16 +33,16 @@ With Go 1.26 or newer:
 go install github.com/rdegges/sk-lint@latest
 ```
 
-This is the only method that works today. There is no release yet:
+`go install`, the GitHub Action, and pre-commit work today. There is no release yet:
 
 | Method | How to use it | Available |
 | --- | --- | --- |
-| Homebrew | `brew install rdegges/tap/sk-lint` | When [the tap is turned on](#releases) |
+| Homebrew | `brew install rdegges/tap/sk-lint` | After the first release |
 | Binary | Download an archive for Linux, macOS, Windows, or FreeBSD from [Releases](https://github.com/rdegges/sk-lint/releases) | After the first release |
 | Debian, Ubuntu | Download the `.deb`, then `sudo apt install ./sk-lint_<version>_linux_<arch>.deb` | After the first release |
 | Fedora, RHEL | Download the `.rpm`, then `sudo dnf install ./sk-lint_<version>_linux_<arch>.rpm` | After the first release |
-| GitHub Action | `uses: rdegges/sk-lint@<ref>` in a workflow step | When [#16](https://github.com/rdegges/sk-lint/pull/16) merges |
-| [pre-commit](https://pre-commit.com) | Add this repository and the hook ID `sk-lint` to `.pre-commit-config.yaml` | When [#15](https://github.com/rdegges/sk-lint/pull/15) merges |
+| GitHub Action | `uses: rdegges/sk-lint@<ref>` in a workflow step | Now, with `version: local` until the first release |
+| [pre-commit](https://pre-commit.com) | Add this repository and the hook ID `sk-lint` to `.pre-commit-config.yaml` | Now. Use a commit SHA for `rev` until the first release |
 
 ## Quickstart
 
