@@ -269,7 +269,34 @@ jobs:
           install-only: true
 
       - name: goreleaser check
-        run: goreleaser check
+        # Homebrew formulas (brews) are deprecated but still supported, and we use
+        # them on purpose. GoReleaser exits 2 for a valid config that uses anything
+        # deprecated, so accept exit 2 only when brews is the sole deprecation.
+        run: |
+          set -euo pipefail
+          status=0
+          output="$(goreleaser check 2>&1)" || status=$?
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -ne 2 ]; then
+            echo "::error::goreleaser check failed with exit code $status"
+            exit "$status"
+          fi
+
+          # GoReleaser colors its output in CI, even in the middle of a message.
+          plain="$(printf '%s\n' "$output" | sed $'s/\x1b\\[[0-9;]*m//g')"
+          brews='DEPRECATED: +brews +should not be used anymore'
+          deprecations="$(grep -F 'DEPRECATED' <<<"$plain" || true)"
+          others="$(grep -vE "$brews" <<<"$deprecations" || true)"
+          if ! grep -qF 'configuration is valid, but uses deprecated properties' <<<"$plain" ||
+            ! grep -qE "$brews" <<<"$deprecations" ||
+            [ -n "$others" ]; then
+            echo "::error::goreleaser check reported something other than the brews deprecation"
+            exit 1
+          fi
+          echo "The config is valid. Its only deprecation is brews, which is expected."
 
       - name: goreleaser snapshot
         run: goreleaser release --snapshot --clean
